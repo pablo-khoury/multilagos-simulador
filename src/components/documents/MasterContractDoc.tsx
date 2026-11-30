@@ -277,14 +277,36 @@ export const MasterContractDoc: React.FC<MasterContractDocProps> = ({
           {/* Assinaturas */}
           <div className="pt-2 border-t border-slate-300 grid grid-cols-2 gap-6 text-xs">
             <div className="space-y-0.5">
-              <p className="font-bold text-slate-950 uppercase">{MULTILAGOS_INFO.companyName}</p>
+              <div className="h-11 flex items-end border-b border-slate-400 pb-0.5">
+                <span className="font-serif italic text-base text-slate-800 leading-none">
+                  {MULTILAGOS_INFO.representativeName}
+                </span>
+              </div>
+              <p className="font-bold text-slate-950 uppercase pt-0.5">{MULTILAGOS_INFO.companyName}</p>
               <p className="text-slate-700">{MULTILAGOS_INFO.representativeName}</p>
               <p className="text-[9px] text-slate-500 font-mono">Assinado digitalmente por autoridade emissora Multilagos</p>
             </div>
 
             <div className="space-y-0.5">
-              <p className="font-bold text-slate-950 uppercase">{clientInfo.companyName || '[RAZÃO SOCIAL]'}</p>
-              <p className="text-slate-700">{clientInfo.contactName || '[Representante Legal]'} ({clientInfo.contactRole || 'Administrador'})</p>
+              <div className="h-11 flex items-end border-b border-slate-400 pb-0.5">
+                {isSigned && signatureData.signatureDataString ? (
+                  <img
+                    src={signatureData.signatureDataString}
+                    alt="Assinatura eletrônica da Contratante"
+                    className="h-10 max-w-[220px] object-contain object-left"
+                  />
+                ) : isSigned ? (
+                  <span className="font-serif italic text-base text-slate-900 leading-none">
+                    {signatureData.signerName || clientInfo.contactName || 'Assinado Eletronicamente'}
+                  </span>
+                ) : (
+                  <span className="text-[9px] text-slate-400 italic">
+                    Aguardando assinatura eletrônica da Contratante
+                  </span>
+                )}
+              </div>
+              <p className="font-bold text-slate-950 uppercase pt-0.5">{clientInfo.companyName || '[RAZÃO SOCIAL]'}</p>
+              <p className="text-slate-700">{signatureData.signerName || clientInfo.contactName || '[Representante Legal]'} ({clientInfo.contactRole || 'Administrador'})</p>
               <p className="text-[9px] text-slate-500 font-mono">
                 {isSigned ? `Autenticado digitalmente · ${signatureData.signedAt}` : 'Pendente de assinatura eletrônica'}
               </p>

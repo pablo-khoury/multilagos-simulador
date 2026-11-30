@@ -10,7 +10,7 @@ import {
   Plan,
   ContractServiceItem
 } from '../types';
-import { MULTILAGOS_INFO, ALL_INITIAL_PLANS } from '../data/mockData';
+import { MULTILAGOS_INFO, ALL_INITIAL_PLANS, ERP_CLUBE_CONTROL_MODULE_GROUPS } from '../data/mockData';
 import {
   formatBRL,
   formatCleanPercent,
@@ -18,6 +18,7 @@ import {
   getEffectivePromptDiscountPercent,
   calculateMonthlyWithPromptDiscount,
   buildClientShareUrl,
+  buildCustomDisbursementSchedule,
 } from '../utils/calculator';
 import { processAsaasContractBilling } from '../utils/asaasService';
 import { exportElementToPdf } from '../utils/pdfGenerator';
@@ -190,6 +191,7 @@ export const ClientAcceptanceView: React.FC<ClientAcceptanceViewProps> = ({
       ...fin,
       setupPaymentMode: mode,
       setupCashPrice: setupDetails.cashPrice,
+      setupDownPayment: setupDetails.downPayment,
       setupInstallmentTotal: setupDetails.installmentTotal,
       setupInstallmentsCount: setupDetails.installmentsCount,
       setupTotal: nextTotal,
@@ -198,6 +200,11 @@ export const ClientAcceptanceView: React.FC<ClientAcceptanceViewProps> = ({
 
   const currentPlan = customPlans.find((p) => p.id === proposal.planId) || customPlans[0];
 
+  const activeCustomProject =
+    proposal.serviceTrack === 'esteira-asaas' && proposal.planId === 'personalizado'
+      ? proposal.customProject
+      : undefined;
+
   const proposalElementId = proposal.serviceTrack === 'esteira-asaas' 
     ? 'asaas-proposal-doc' 
     : 'multicobranca-proposal-doc';
@@ -205,7 +212,22 @@ export const ClientAcceptanceView: React.FC<ClientAcceptanceViewProps> = ({
   const proposalFilename = `Proposta_Comercial_${proposal.id}`;
   const contractFilename = `Contrato_Mestre_Prestacao_Servicos_${proposal.contractMasterId}`;
 
-  // Canvas drawing handlers
+  // Canvas drawing handlers with responsive DPI coordinate scaling
+  const getCanvasCoordinates = (
+    canvas: HTMLCanvasElement,
+    e: React.MouseEvent<HTMLCanvasElement> | React.TouchEvent<HTMLCanvasElement>
+  ) => {
+    const rect = canvas.getBoundingClientRect();
+    const clientX = 'touches' in e ? e.touches[0].clientX : e.clientX;
+    const clientY = 'touches' in e ? e.touches[0].clientY : e.clientY;
+    const scaleX = rect.width > 0 ? canvas.width / rect.width : 1;
+    const scaleY = rect.height > 0 ? canvas.height / rect.height : 1;
+    return {
+      x: (clientX - rect.left) * scaleX,
+      y: (clientY - rect.top) * scaleY,
+    };
+  };
+
   const startDrawing = (e: React.MouseEvent<HTMLCanvasElement> | React.TouchEvent<HTMLCanvasElement>) => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -215,15 +237,14 @@ export const ClientAcceptanceView: React.FC<ClientAcceptanceViewProps> = ({
     setIsDrawing(true);
     setHasDrawn(true);
 
-    const rect = canvas.getBoundingClientRect();
-    const x = 'touches' in e ? e.touches[0].clientX - rect.left : e.clientX - rect.left;
-    const y = 'touches' in e ? e.touches[0].clientY - rect.top : e.clientY - rect.top;
+    const { x, y } = getCanvasCoordinates(canvas, e);
 
     ctx.beginPath();
     ctx.moveTo(x, y);
-    ctx.strokeStyle = '#D40B3A';
-    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = '#0f172a';
+    ctx.lineWidth = 2.6;
     ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
   };
 
   const draw = (e: React.MouseEvent<HTMLCanvasElement> | React.TouchEvent<HTMLCanvasElement>) => {
@@ -233,9 +254,7 @@ export const ClientAcceptanceView: React.FC<ClientAcceptanceViewProps> = ({
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    const rect = canvas.getBoundingClientRect();
-    const x = 'touches' in e ? e.touches[0].clientX - rect.left : e.clientX - rect.left;
-    const y = 'touches' in e ? e.touches[0].clientY - rect.top : e.clientY - rect.top;
+    const { x, y } = getCanvasCoordinates(canvas, e);
 
     ctx.lineTo(x, y);
     ctx.stroke();
@@ -432,6 +451,11 @@ export const ClientAcceptanceView: React.FC<ClientAcceptanceViewProps> = ({
       return;
     }
 
+    if (signatureType === 'type' && !typedSignerName.trim()) {
+      setValidationError('Por favor, digite seu nome completo para registrar a assinatura eletrônica.');
+      return;
+    }
+
     isSigningRef.current = true;
     setIsProcessing(true);
 
@@ -624,7 +648,9 @@ export const ClientAcceptanceView: React.FC<ClientAcceptanceViewProps> = ({
               : '';
             const setupLine =
               setupDetails.mode === 'installments'
-                ? `${setupDetails.installmentsCount}x de ${formatBRL(setupDetails.installmentValue)} (Total: ${formatBRL(setupDetails.installmentTotal)})`
+                ? setupDetails.downPayment > 0
+                  ? `Entrada de ${formatBRL(setupDetails.downPayment)} + ${setupDetails.installmentsCount}x de ${formatBRL(setupDetails.installmentValue)} (Total: ${formatBRL(setupDetails.installmentTotal)})`
+                  : `${setupDetails.installmentsCount}x de ${formatBRL(setupDetails.installmentValue)} (Total: ${formatBRL(setupDetails.installmentTotal)})`
                 : `${formatBRL(setupDetails.cashPrice)} à vista`;
             const text = encodeURIComponent(
               `Olá! Aqui é o ${MULTILAGOS_INFO.representativeName} da Multilagos.\n\n` +
@@ -695,8 +721,15 @@ export const ClientAcceptanceView: React.FC<ClientAcceptanceViewProps> = ({
                 Condições Comerciais Acordadas na Reunião
               </span>
               <h3 className="text-xl sm:text-2xl font-bold text-white font-display mt-0.5">
-                {activeServices.length > 1 ? 'Pacote Multisserviços Integrado' : activeServices[0].name}
+                {activeCustomProject
+                  ? activeCustomProject.projectTitle
+                  : activeServices.length > 1
+                  ? 'Pacote Multisserviços Integrado'
+                  : activeServices[0].name}
               </h3>
+              {activeCustomProject?.projectSubtitle && (
+                <p className="text-xs text-slate-300 mt-1">{activeCustomProject.projectSubtitle}</p>
+              )}
             </div>
             <div className="flex items-center gap-2">
               <span className="text-xs font-semibold text-emerald-400 bg-emerald-950/80 px-3 py-1.5 rounded-lg border border-emerald-800">
@@ -730,7 +763,9 @@ export const ClientAcceptanceView: React.FC<ClientAcceptanceViewProps> = ({
             <div className="p-4 rounded-xl bg-[#111F24] border border-slate-800 flex flex-col justify-between">
               <div>
                 <div className="flex items-center justify-between">
-                  <span className="text-slate-400">Mensalidade Total Contratada:</span>
+                  <span className="text-slate-400">
+                    {activeCustomProject ? 'Mensalidade Integral (Mês 4+):' : 'Mensalidade Total Contratada:'}
+                  </span>
                   <span className="text-[10px] font-mono text-slate-400 bg-slate-900 px-2 py-0.5 rounded border border-slate-800">
                     Venc. dia {String(fin.dueDay || 10).padStart(2, '0')}
                   </span>
@@ -739,10 +774,15 @@ export const ClientAcceptanceView: React.FC<ClientAcceptanceViewProps> = ({
                   {formatBRL(fin.monthlyTotal)}
                   <span className="text-xs font-normal text-slate-400">/mês</span>
                 </p>
+                {activeCustomProject && (
+                  <p className="text-[11px] text-slate-300 mt-1">
+                    Cobrança escalonada: {activeCustomProject.monthlyPhases.map((p) => `${p.startMonthLabel}: +${formatBRL(p.monthlyAmount)}`).join(' · ')}
+                  </p>
+                )}
               </div>
               {hasPrompt ? (
                 <p className="text-[11px] text-emerald-400 mt-2 font-semibold">
-                  ✓ Até o dia 05 ({formatCleanPercent(promptPct)}% desc.): <strong>{formatBRL(monthlyPromptVal)}/mês</strong>
+                  ✓ Até o dia 05 ({formatCleanPercent(promptPct)}% desc. nas mensalidades): <strong>{formatBRL(monthlyPromptVal)}/mês</strong>
                 </p>
               ) : (
                 <p className="text-[11px] text-slate-400 mt-2">
@@ -755,18 +795,28 @@ export const ClientAcceptanceView: React.FC<ClientAcceptanceViewProps> = ({
               <div className="flex items-center justify-between">
                 <span className="text-slate-400">Taxa de Implantação / Setup:</span>
                 <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-emerald-950/80 text-emerald-400 border border-emerald-800">
-                  {setupDetails.mode === 'installments' ? `Parcelado ${setupDetails.installmentsCount}x` : 'À Vista'}
+                  {setupDetails.mode === 'installments'
+                    ? setupDetails.downPayment > 0
+                      ? `Entrada + ${setupDetails.installmentsCount}x`
+                      : `Parcelado ${setupDetails.installmentsCount}x`
+                    : 'À Vista'}
                 </span>
               </div>
-              <p className="text-2xl font-extrabold text-white font-mono tabular-nums">
+              <p className={`${setupDetails.mode === 'installments' && setupDetails.downPayment > 0 ? 'text-lg sm:text-xl' : 'text-2xl'} font-extrabold text-white font-mono tabular-nums`}>
                 {setupDetails.mode === 'installments'
-                  ? `${setupDetails.installmentsCount}x de ${formatBRL(setupDetails.installmentValue)}`
+                  ? setupDetails.downPayment > 0
+                    ? `Ent. ${formatBRL(setupDetails.downPayment)} + ${setupDetails.installmentsCount}x de ${formatBRL(setupDetails.installmentValue)}`
+                    : `${setupDetails.installmentsCount}x de ${formatBRL(setupDetails.installmentValue)}`
                   : formatBRL(setupDetails.cashPrice)}
               </p>
               <p className="text-[11px] text-slate-400 font-mono">
                 {setupDetails.mode === 'installments'
                   ? `Total parcelado: ${formatBRL(setupDetails.installmentTotal)} · À vista: ${formatBRL(setupDetails.cashPrice)}`
-                  : `Opção parcelada: ${setupDetails.installmentsCount}x de ${formatBRL(setupDetails.installmentValue)} (${formatBRL(setupDetails.installmentTotal)})`}
+                  : `Parcelado: ${
+                      setupDetails.downPayment > 0
+                        ? `Entrada ${formatBRL(setupDetails.downPayment)} + ${setupDetails.installmentsCount}x de ${formatBRL(setupDetails.installmentValue)}`
+                        : `${setupDetails.installmentsCount}x de ${formatBRL(setupDetails.installmentValue)}`
+                    } (${formatBRL(setupDetails.installmentTotal)})`}
               </p>
 
               {!isSigned && fin.allowClientChooseSetupMode !== false && onUpdateFinancials && (
@@ -791,7 +841,9 @@ export const ClientAcceptanceView: React.FC<ClientAcceptanceViewProps> = ({
                         : 'bg-[#16242A] text-slate-300 hover:text-white border border-slate-700'
                     }`}
                   >
-                    {setupDetails.installmentsCount}x de {formatBRL(setupDetails.installmentValue)}
+                    {setupDetails.downPayment > 0
+                      ? `Ent. + ${setupDetails.installmentsCount}x ${formatBRL(setupDetails.installmentValue)}`
+                      : `${setupDetails.installmentsCount}x de ${formatBRL(setupDetails.installmentValue)}`}
                   </button>
                 </div>
               )}
@@ -803,10 +855,89 @@ export const ClientAcceptanceView: React.FC<ClientAcceptanceViewProps> = ({
                 <p className="text-base font-bold text-white mt-1">Tempo Indeterminado</p>
               </div>
               <p className="text-[11px] text-slate-400 mt-2">
-                Sem carência; rescisão com aviso prévio de 30 dias
+                {activeCustomProject
+                  ? 'Projeto em 2 etapas (Meses 1 a 4) · Sem fidelidade após ativação'
+                  : 'Sem carência; rescisão com aviso prévio de 30 dias'}
               </p>
             </div>
           </div>
+
+          {activeCustomProject && (() => {
+            const disbursementRows = buildCustomDisbursementSchedule(fin, activeCustomProject);
+            return (
+              <div className="space-y-4 pt-2 border-t border-slate-700/80">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                  <div className="p-3 rounded-xl bg-[#111F24] border border-slate-800">
+                    <span className="text-[10px] uppercase tracking-wider text-slate-400 block">Taxa Pix Asaas</span>
+                    <strong className="text-sm font-mono text-white">R$ 0,99</strong>
+                    <span className="block text-[10px] text-slate-400">por recebimento</span>
+                  </div>
+                  <div className="p-3 rounded-xl bg-[#111F24] border border-slate-800">
+                    <span className="text-[10px] uppercase tracking-wider text-slate-400 block">Boleto Liquidado</span>
+                    <strong className="text-sm font-mono text-white">R$ 1,89</strong>
+                    <span className="block text-[10px] text-slate-400">somente se pago</span>
+                  </div>
+                  <div className="p-3 rounded-xl bg-[#111F24] border border-slate-800">
+                    <span className="text-[10px] uppercase tracking-wider text-slate-400 block">E-mail & SMS</span>
+                    <strong className="text-sm font-mono text-emerald-400">R$ 0,00</strong>
+                    <span className="block text-[10px] text-slate-400">inclusos no fluxo</span>
+                  </div>
+                  <div className="p-3 rounded-xl bg-[#111F24] border border-slate-800">
+                    <span className="text-[10px] uppercase tracking-wider text-slate-400 block">WhatsApp API Oficial</span>
+                    <strong className="text-sm font-mono text-emerald-400">
+                      {(activeCustomProject.whatsappIncludedQuota || 1000).toLocaleString('pt-BR')} msgs/mês
+                    </strong>
+                    <span className="block text-[10px] text-slate-400">inclusas na cobrança</span>
+                  </div>
+                </div>
+
+                <div className="p-4 rounded-xl bg-[#111F24] border border-slate-800 space-y-2.5">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1">
+                    <span className="text-xs font-bold text-white uppercase tracking-wider">
+                      Evolução Mensal do Desembolso ({setupDetails.mode === 'installments' ? 'Cenário Parcelado' : 'Composição por Mês'})
+                    </span>
+                    {hasPrompt && (
+                      <span className="text-[11px] text-emerald-400">
+                        Desconto de {formatCleanPercent(promptPct)}% até o dia 05 incide apenas sobre as mensalidades
+                      </span>
+                    )}
+                  </div>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs border-collapse">
+                      <thead>
+                        <tr className="border-b border-slate-700 text-[10px] uppercase tracking-wider text-slate-400">
+                          <th className="py-2 pr-3">Período</th>
+                          <th className="py-2 px-3">Implantação (Setup)</th>
+                          <th className="py-2 px-3">Mensalidade</th>
+                          <th className="py-2 px-3 text-right">Total Padrão</th>
+                          {hasPrompt && (
+                            <th className="py-2 pl-3 text-right text-emerald-400">Até Dia 05</th>
+                          )}
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-800/80">
+                        {disbursementRows.map((row, idx) => (
+                          <tr key={idx} className="text-slate-200">
+                            <td className="py-2 pr-3 font-semibold text-white">{row.monthLabel}</td>
+                            <td className="py-2 px-3 font-mono text-slate-300">{row.setupLabel}</td>
+                            <td className="py-2 px-3 font-mono text-slate-300">{row.monthlyLabel}</td>
+                            <td className="py-2 px-3 text-right font-mono font-bold text-white">
+                              {formatBRL(row.totalStandard)}
+                            </td>
+                            {hasPrompt && (
+                              <td className="py-2 pl-3 text-right font-mono font-bold text-emerald-400">
+                                {row.totalWithPromptDiscount !== null ? formatBRL(row.totalWithPromptDiscount) : '—'}
+                              </td>
+                            )}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
         </div>
 
         {/* Checklist Oficial de Entregáveis e Funcionalidades dos Planos Contratados */}
@@ -912,6 +1043,88 @@ export const ClientAcceptanceView: React.FC<ClientAcceptanceViewProps> = ({
               );
             })}
           </div>
+
+          {activeCustomProject && (
+            <div className="space-y-6 pt-4 border-t border-slate-700">
+              {/* 24 Modules of ERP Clube Control */}
+              <div className="space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div>
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-[#D40B3A] block">
+                      Etapa 2 · Plataforma Completa Incluída
+                    </span>
+                    <h4 className="text-base font-bold text-white font-display">
+                      ERP Clube Control — 24 Módulos em 5 Grupos (Usuários e Associados Ilimitados)
+                    </h4>
+                  </div>
+                  <span className="text-[11px] font-mono text-emerald-400 bg-emerald-950/70 px-2.5 py-1 rounded-lg border border-emerald-800 self-start sm:self-auto">
+                    Backup diário + Suporte WhatsApp
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 text-xs">
+                  {ERP_CLUBE_CONTROL_MODULE_GROUPS.map((grp, gIdx) => (
+                    <div key={gIdx} className="p-3.5 rounded-xl bg-[#111F24] border border-slate-800 space-y-2">
+                      <strong className="text-[#D40B3A] text-[11px] uppercase tracking-wider block border-b border-slate-800 pb-1.5">
+                        {grp.group}
+                      </strong>
+                      <ul className="space-y-1 text-slate-300 text-[11px]">
+                        {grp.modules.map((mod, mIdx) => (
+                          <li key={mIdx} className="flex items-start gap-1.5">
+                            <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
+                            <span>{mod}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* Responsibility Matrix & Premises */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+                <div className="p-4 rounded-xl bg-[#111F24] border border-slate-800 space-y-2">
+                  <strong className="text-emerald-400 text-xs uppercase tracking-wider block">
+                    Responsabilidades da Multilagos
+                  </strong>
+                  <ul className="space-y-1.5 text-slate-300">
+                    {activeCustomProject.multilagosResponsibilities.map((item, i) => (
+                      <li key={i} className="flex items-start gap-2">
+                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
+                        <span>{item}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+
+                <div className="p-4 rounded-xl bg-[#111F24] border border-slate-800 space-y-2">
+                  <strong className="text-amber-400 text-xs uppercase tracking-wider block">
+                    Responsabilidades da Contratante
+                  </strong>
+                  <ul className="space-y-1.5 text-slate-300">
+                    {activeCustomProject.clientResponsibilities.map((item, i) => (
+                      <li key={i} className="flex items-start gap-2">
+                        <ArrowRight className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
+                        <span>{item}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              </div>
+
+              {activeCustomProject.premisesAndNotes.length > 0 && (
+                <div className="p-4 rounded-xl bg-slate-900/80 border border-slate-800 space-y-1.5 text-xs">
+                  <strong className="text-slate-200 uppercase tracking-wider text-[11px] block">
+                    Premissas Operacionais & Condições do Projeto
+                  </strong>
+                  <ul className="space-y-1 text-slate-300 text-[11px]">
+                    {activeCustomProject.premisesAndNotes.map((note, idx) => (
+                      <li key={idx}>• {note}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Cronograma & Tempo Estimado da Implantação */}
@@ -938,13 +1151,55 @@ export const ClientAcceptanceView: React.FC<ClientAcceptanceViewProps> = ({
               <span className="text-xs font-mono font-bold text-white bg-[#D40B3A] px-3.5 py-1.5 rounded-xl shadow flex items-center gap-1.5">
                 <Calendar className="w-4 h-4" />
                 <span>
-                  {isOnlyRegua ? 'Tempo Total: Até 5 dias úteis' : 'Tempo Total: 20 dias'}
+                  {activeCustomProject
+                    ? 'Projeto em 2 Etapas (Meses 1 a 4)'
+                    : isOnlyRegua
+                    ? 'Tempo Total: Até 5 dias úteis'
+                    : 'Tempo Total: 20 dias'}
                 </span>
               </span>
             </div>
           </div>
 
-          {isOnlyRegua ? (
+          {activeCustomProject ? (
+            <div className="space-y-4">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {activeCustomProject.stages.map((st, sIdx) => (
+                  <div
+                    key={sIdx}
+                    className="p-5 rounded-xl bg-[#111F24] border border-slate-800 space-y-3 flex flex-col justify-between"
+                  >
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-bold text-[#D40B3A] uppercase tracking-wider">
+                          {st.stageLabel}
+                        </span>
+                        <span className="text-[11px] font-mono font-bold text-emerald-400 bg-emerald-950/60 px-2.5 py-0.5 rounded border border-emerald-800/80">
+                          {st.durationLabel}
+                        </span>
+                      </div>
+                      <h5 className="text-base font-bold text-white font-display">{st.title}</h5>
+                      <ul className="space-y-1.5 text-xs text-slate-300 pt-1">
+                        {st.deliverables.map((d, dIdx) => (
+                          <li key={dIdx} className="flex items-start gap-2">
+                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
+                            <span>{d}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                    <div className="pt-2 border-t border-slate-800 flex items-center justify-between text-[11px] text-slate-400">
+                      <span>Valor de tabela da etapa:</span>
+                      <strong className="font-mono text-white">{formatBRL(st.tablePrice)}</strong>
+                    </div>
+                  </div>
+                ))}
+              </div>
+              <div className="p-3 bg-[#111F24] border border-slate-800 rounded-xl text-xs text-slate-300">
+                ✓ <strong>Atualização cadastral contínua:</strong> iniciada na Etapa 1 e permanente durante toda a operação, sem travar a entrega das etapas ou a entrada em produção do ERP Clube Control.
+              </div>
+            </div>
+          ) : isOnlyRegua ? (
             <div className="space-y-4">
               <div className="p-3 bg-amber-950/30 border border-amber-800/50 rounded-xl text-xs text-amber-200">
                 ⚡ <strong>Modalidade Régua de Cobrança:</strong> Prazo ágil de ativação de <strong>até 5 dias úteis</strong> para conexão e parametrização.
@@ -1250,7 +1505,7 @@ export const ClientAcceptanceView: React.FC<ClientAcceptanceViewProps> = ({
                       onTouchStart={startDrawing}
                       onTouchMove={draw}
                       onTouchEnd={stopDrawing}
-                      className="w-full h-[120px] cursor-crosshair"
+                      className="w-full h-[120px] cursor-crosshair touch-none"
                     />
                   </div>
                   <div className="flex items-center justify-between text-[11px] text-slate-400">

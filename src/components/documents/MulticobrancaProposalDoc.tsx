@@ -360,9 +360,13 @@ export const MulticobrancaProposalDoc: React.FC<MulticobrancaProposalDocProps> =
                     </td>
                   </tr>
                   <tr className={setupDetails.mode === 'installments' ? 'bg-amber-50/70' : 'bg-slate-50'}>
-                    <td className="py-1 px-2 font-bold text-slate-900">Setup · Parcelado ({setupDetails.installmentsCount}x)</td>
+                    <td className="py-1 px-2 font-bold text-slate-900">
+                      Setup · Parcelado ({setupDetails.downPayment > 0 ? `Ent. + ${setupDetails.installmentsCount}x` : `${setupDetails.installmentsCount}x`})
+                    </td>
                     <td className="py-1 px-2 font-mono font-bold text-slate-900">
-                      {setupDetails.installmentsCount}x de {formatBRL(setupDetails.installmentValue)}
+                      {setupDetails.downPayment > 0
+                        ? `Ent. ${formatBRL(setupDetails.downPayment)} + ${setupDetails.installmentsCount}x de ${formatBRL(setupDetails.installmentValue)}`
+                        : `${setupDetails.installmentsCount}x de ${formatBRL(setupDetails.installmentValue)}`}
                     </td>
                     <td className="py-1 px-2 text-slate-800 text-[9.5px]">
                       {setupDetails.mode === 'installments' ? (
@@ -576,17 +580,23 @@ export const MulticobrancaProposalDoc: React.FC<MulticobrancaProposalDocProps> =
               </div>
               <div>
                 <span className="text-slate-500 block">
-                  Setup ({setupDetails.mode === 'installments' ? `Parcelado em ${setupDetails.installmentsCount}x` : 'À Vista'}):
+                  Setup ({setupDetails.mode === 'installments' ? (setupDetails.downPayment > 0 ? `Ent. + ${setupDetails.installmentsCount}x` : `Parcelado em ${setupDetails.installmentsCount}x`) : 'À Vista'}):
                 </span>
                 <span className="text-sm font-bold text-slate-900 font-mono block">
                   {setupDetails.mode === 'installments'
-                    ? `${setupDetails.installmentsCount}x de ${formatBRL(setupDetails.installmentValue)}`
+                    ? setupDetails.downPayment > 0
+                      ? `Ent. ${formatBRL(setupDetails.downPayment)} + ${setupDetails.installmentsCount}x de ${formatBRL(setupDetails.installmentValue)}`
+                      : `${setupDetails.installmentsCount}x de ${formatBRL(setupDetails.installmentValue)}`
                     : `${formatBRL(setupDetails.cashPrice)} à vista`}
                 </span>
                 <span className="text-[8.5px] text-slate-500 font-mono">
                   {setupDetails.mode === 'installments'
                     ? `Total: ${formatBRL(setupDetails.installmentTotal)} · À vista: ${formatBRL(setupDetails.cashPrice)}`
-                    : `Parcelado: ${setupDetails.installmentsCount}x ${formatBRL(setupDetails.installmentValue)} (${formatBRL(setupDetails.installmentTotal)})`}
+                    : `Parcelado: ${
+                        setupDetails.downPayment > 0
+                          ? `Ent. ${formatBRL(setupDetails.downPayment)} + ${setupDetails.installmentsCount}x ${formatBRL(setupDetails.installmentValue)}`
+                          : `${setupDetails.installmentsCount}x ${formatBRL(setupDetails.installmentValue)}`
+                      } (${formatBRL(setupDetails.installmentTotal)})`}
                 </span>
               </div>
             </div>
@@ -615,17 +625,39 @@ export const MulticobrancaProposalDoc: React.FC<MulticobrancaProposalDocProps> =
               Ao formalizar o aceite, a Contratante declara expressamente que concorda integralmente com os termos desta Proposta Comercial e com todas as disposições do Contrato Mestre de Prestação de Serviços vinculado ({proposal.contractMasterId}). O aceite possui validade jurídica plena conforme MP nº 2.200-2/2001 e Lei Federal nº 14.063/2020.
             </p>
 
-            <div className="grid grid-cols-2 gap-6 pt-3 border-t border-slate-300 text-xs">
-              <div className="space-y-1">
-                <p className="font-bold text-slate-950 uppercase">{MULTILAGOS_INFO.companyName}</p>
+            <div className="grid grid-cols-2 gap-6 pt-2 border-t border-slate-300 text-xs">
+              <div className="space-y-0.5">
+                <div className="h-10 flex items-end border-b border-slate-400 pb-0.5">
+                  <span className="font-serif italic text-base text-slate-800 leading-none">
+                    {MULTILAGOS_INFO.representativeName}
+                  </span>
+                </div>
+                <p className="font-bold text-slate-950 uppercase pt-0.5">{MULTILAGOS_INFO.companyName}</p>
                 <p className="text-slate-700">Representante: {MULTILAGOS_INFO.representativeName}</p>
-                <p className="text-slate-500 font-mono text-[10.5px]">Data de Emissão: {proposal.createdAt}</p>
+                <p className="text-slate-500 font-mono text-[10px]">Data de Emissão: {proposal.createdAt}</p>
               </div>
 
-              <div className="space-y-1">
-                <p className="font-bold text-slate-950 uppercase">{clientInfo.companyName || '[RAZÃO SOCIAL]'}</p>
-                <p className="text-slate-700">Representante: {clientInfo.contactName || '[Representante Legal]'}</p>
-                <p className="text-slate-500 font-mono text-[10.5px]">
+              <div className="space-y-0.5">
+                <div className="h-10 flex items-end border-b border-slate-400 pb-0.5">
+                  {isSigned && signatureData.signatureDataString ? (
+                    <img
+                      src={signatureData.signatureDataString}
+                      alt="Assinatura eletrônica do Cliente"
+                      className="h-9 max-w-[210px] object-contain object-left"
+                    />
+                  ) : isSigned ? (
+                    <span className="font-serif italic text-base text-slate-900 leading-none">
+                      {signatureData.signerName || clientInfo.contactName || 'Assinado Eletronicamente'}
+                    </span>
+                  ) : (
+                    <span className="text-[9px] text-slate-400 italic">
+                      Aguardando assinatura eletrônica
+                    </span>
+                  )}
+                </div>
+                <p className="font-bold text-slate-950 uppercase pt-0.5">{clientInfo.companyName || '[RAZÃO SOCIAL]'}</p>
+                <p className="text-slate-700">Representante: {signatureData.signerName || clientInfo.contactName || '[Representante Legal]'}</p>
+                <p className="text-slate-500 font-mono text-[10px]">
                   Data de Aceite: {isSigned && signatureData.signedAt ? signatureData.signedAt : 'Pendente de assinatura'}
                 </p>
               </div>

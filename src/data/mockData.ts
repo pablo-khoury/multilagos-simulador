@@ -311,6 +311,156 @@ export const MULTICOBRANCA_PLANS: Plan[] = [
 
 export const ALL_INITIAL_PLANS: Plan[] = [...ASAAS_PLANS, ...MULTICOBRANCA_PLANS];
 
+// Módulos oficiais do ERP Clube Control (24 módulos em 5 grupos)
+export const ERP_CLUBE_CONTROL_MODULE_GROUPS = [
+  {
+    group: 'Associados e Relacionamento',
+    modules: ['Associados', 'CRM / Interessados', 'Planos', 'Adesão Online', 'Ficha Médica', 'Portal do Associado'],
+  },
+  {
+    group: 'Financeiro',
+    modules: ['Contribuições', 'Financeiro', 'Conciliação Bancária (OFX)', 'Patrimônio'],
+  },
+  {
+    group: 'Comunicação',
+    modules: ['WhatsApp', 'Notificações', 'Boletins e Comunicados'],
+  },
+  {
+    group: 'Documentos e Governança',
+    modules: ['Documentos', 'Geração de Documentos', 'Votações e Pesquisas', 'Assembleias e Atas', 'Ocorrências'],
+  },
+  {
+    group: 'Gestão e Institucional',
+    modules: ['Calendário', 'Metas / OKRs', 'Relatórios', 'Achados e Perdidos', 'Institucional', 'Painel do Gestor'],
+  },
+];
+
+// Preset Oficial do Projeto Personalizado: Transformação Digital, Cobrança Automatizada & ERP Clube Control
+export const SPEC_PERSONALIZADO_PRESET: import('../types').CustomProjectConfig = {
+  templateId: 'spec-clube-control',
+  projectTitle: 'Transformação Digital e Automação de Processos',
+  projectSubtitle: 'Implantação em duas etapas: digitalização da base de dados e automação de cobranças, seguidos do ERP Clube Control.',
+  targetAudienceLabel: 'Base estimada em ~1.200 sócios e 2.400+ documentos físicos (fichas e títulos)',
+  whatsappIncludedQuota: 1000,
+  stages: [
+    {
+      stageLabel: 'Etapa 1',
+      title: 'Digitalização da Base de Dados e Automação de Cobranças',
+      durationLabel: '60 dias (Meses 1 e 2)',
+      tablePrice: 2200,
+      deliverables: [
+        'Marco 1A · Dados: Levantamento e digitalização de ~2.400 arquivos (fichas e títulos), priorizando sócios ativos nos primeiros 30 dias',
+        'Marco 1A · Planilha mestra consolidada, validação compartilhada e Google Drive organizado (incluindo pasta dedicada para contabilidade)',
+        'Marco 1B · Financeiro: Implantação da Conta Digital Asaas (requer ata registrada em cartório), configuração de cobranças e importação da base validada',
+        'Marco 1B · Régua automatizada (SMS e e-mail gratuitos no fluxo; WhatsApp API oficial com até 1.000 msgs/mês inclusas), Google Agenda e treinamento',
+      ],
+    },
+    {
+      stageLabel: 'Etapa 2',
+      title: 'ERP Clube Control (24 Módulos) & Gestão Contínua',
+      durationLabel: '45 a 60 dias (Meses 3 e 4)',
+      tablePrice: 1800,
+      deliverables: [
+        'Marco 2A · Setup (Mês 3): Implantação do ERP Clube Control com 24 módulos, usuários e associados ilimitados, backup automático diário e suporte humano via WhatsApp',
+        'Marco 2A · Importação da base validada, plano de contas, conciliação bancária OFX, integração Asaas, fluxos e parâmetros do clube',
+        'Marco 2B · Go-live (Mês 4): Testes finais, capacitação completa da equipe, entrada em produção e portais do clube no ar (Portal do Associado e Adesão Online)',
+        'Gestão Multilagos contínua pós go-live: acompanhamento, ajustes operacionais, indicadores e apoio estratégico à diretoria',
+      ],
+    },
+  ],
+  monthlyPhases: [
+    {
+      serviceName: 'Cobrança automatizada',
+      includes: 'Conta Asaas, régua e 1.000 msgs de WhatsApp/mês',
+      startMonthLabel: 'Mês 2',
+      monthlyAmount: 179,
+    },
+    {
+      serviceName: 'ERP Clube Control',
+      includes: '24 módulos, usuários e associados ilimitados',
+      startMonthLabel: 'Mês 3',
+      monthlyAmount: 350,
+    },
+    {
+      serviceName: 'Gestão Multilagos',
+      includes: 'Gestão tecnológica e apoio estratégico',
+      startMonthLabel: 'Mês 4',
+      monthlyAmount: 199,
+    },
+  ],
+  multilagosResponsibilities: [
+    'Implantação do Asaas, do ERP Clube Control e do Google Workspace',
+    'Digitalização e estruturação da base; validação com os dados disponíveis',
+    'Desenho e operação técnica da régua de cobrança (WhatsApp, e-mail e SMS)',
+    'Treinamento da equipe da contratante e apoio estratégico à diretoria (indicadores e recomendações)',
+    'A Multilagos não faz contato direto com os sócios/clientes finais (mensagens disparadas pelo sistema em nome do clube)',
+  ],
+  clientResponsibilities: [
+    'Contato direto com os sócios: visitas, busca ativa e confirmação de dados cadastrais',
+    'Validar dados e informações sempre que a Multilagos acionar a equipe',
+    'Indicar responsáveis na equipe para dúvidas cadastrais e aprovações operacionais',
+    'Decisões sobre negociação, regras de cobrança e operação diária com a equipe treinada',
+    'Fornecer ata registrada em cartório e documentos societários para abertura da conta Asaas',
+  ],
+  premisesAndNotes: [
+    'Atualização cadastral: iniciada na Etapa 1, contínua e sem data de término; não trava as entregas das etapas.',
+    'Digitalização prioriza os sócios ativos nos primeiros 30 dias; restante do acervo segue em sequência.',
+    'Início da Etapa 2 (ERP Clube Control) depende da base importável e da cobrança em operação; prazo estimado de 45 a 60 dias.',
+    'Custos operacionais Asaas: R$ 0,99 por Pix recebido; e-mail e SMS gratuitos no fluxo; WhatsApp API oficial até 1.000 msgs/mês inclusas (acima disso, planos escaláveis).',
+    'Desconto de pontualidade (até o dia 05) incide apenas sobre as mensalidades recorrentes, mantendo intactos a entrada e as parcelas da implantação.',
+  ],
+};
+
+export const SPEC_PERSONALIZADO_SERVICES: import('../types').ContractServiceItem[] = [
+  {
+    id: 'serv-spec-etapa1',
+    name: 'Etapa 1 · Digitalização da Base + Asaas & Régua de Cobrança (1.000 msgs/mês)',
+    category: 'asaas',
+    planId: 'personalizado',
+    setupPrice: 2200,
+    monthlyPrice: 179,
+    description:
+      'Digitalização de ~2.400 arquivos, planilha mestra, Google Drive organizado (com pasta para contabilidade), conta Asaas e régua automatizada (SMS, e-mail e WhatsApp até 1.000 msgs/mês). Mensalidade inicia no Mês 2.',
+    features: SPEC_PERSONALIZADO_PRESET.stages[0].deliverables,
+  },
+  {
+    id: 'serv-spec-etapa2',
+    name: 'Etapa 2 · ERP Clube Control (24 Módulos · Usuários e Sócios Ilimitados)',
+    category: 'consultoria',
+    planId: 'personalizado',
+    setupPrice: 1800,
+    monthlyPrice: 350,
+    description:
+      'Implantação completa do ERP Clube Control com 24 módulos integrados ao Asaas, Portal do Associado, Carteirinha QR Code, Conciliação Bancária OFX e backup diário. Mensalidade inicia no Mês 3.',
+    features: SPEC_PERSONALIZADO_PRESET.stages[1].deliverables.slice(0, 3),
+  },
+  {
+    id: 'serv-spec-gestao',
+    name: 'Gestão Tecnológica e Apoio Estratégico Multilagos',
+    category: 'custom',
+    planId: 'personalizado',
+    setupPrice: 0,
+    monthlyPrice: 199,
+    description:
+      'Acompanhamento contínuo, ajustes operacionais, indicadores para diretoria e suporte estratégico após o Go-Live. Mensalidade inicia no Mês 4.',
+    features: [
+      'Gestão tecnológica contínua e apoio estratégico à diretoria',
+      'Acompanhamento de indicadores e recomendações de cobrança',
+    ],
+  },
+];
+
+export const SPEC_PERSONALIZADO_FEATURES: string[] = [
+  'Etapa 1 (60 dias): Digitalização de ~2.400 arquivos (prioridade sócios ativos nos 1ºs 30 dias)',
+  'Planilha mestra consolidada + Google Drive organizado (inclui pasta dedicada para contabilidade)',
+  'Conta Digital Asaas + Régua de Cobrança (SMS/e-mail gratuitos no fluxo e 1.000 msgs WhatsApp/mês)',
+  'Etapa 2 (45 a 60 dias · Meses 3 e 4): Implantação completa do ERP Clube Control (24 módulos)',
+  'Usuários e associados ilimitados, backup automático diário e suporte humano via WhatsApp',
+  'Portal do Associado, Adesão Online, Carteirinha Digital QR Code e Ficha Médica',
+  'Conciliação Bancária (OFX), Patrimônio, Assembleias/Atas, Votações Online e Painel do Gestor',
+  'Gestão tecnológica contínua e apoio estratégico Multilagos (início da cobrança escalonada: Mês 2 / Mês 3 / Mês 4)',
+];
+
 // Dados iniciais de exemplo fiéis ao Print da Planilha do Usuário
 export const INITIAL_DIAGNOSTIC_SHEET: DiagnosticSheetData = {
   companyName: 'Minha Empresa Ltda',

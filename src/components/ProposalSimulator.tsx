@@ -9,7 +9,8 @@ import {
   ContractServiceItem,
   ClientPricingTier,
   ReguaPortfolioType,
-  SetupPaymentMode
+  SetupPaymentMode,
+  CustomProjectConfig
 } from '../types';
 import { 
   formatBRL, 
@@ -22,9 +23,17 @@ import {
   calculateMonthlyWithPromptDiscount,
   getSetupBillingDetails,
   getReguaPlanPrices,
-  getReguaFeaturesForPortfolio
+  getReguaFeaturesForPortfolio,
+  buildCustomDisbursementSchedule
 } from '../utils/calculator';
-import { MULTILAGOS_INFO, DEFAULT_CLIENT_PRICING_TIERS } from '../data/mockData';
+import {
+  MULTILAGOS_INFO,
+  DEFAULT_CLIENT_PRICING_TIERS,
+  SPEC_PERSONALIZADO_PRESET,
+  SPEC_PERSONALIZADO_SERVICES,
+  SPEC_PERSONALIZADO_FEATURES,
+  ERP_CLUBE_CONTROL_MODULE_GROUPS
+} from '../data/mockData';
 import { exportElementToPdf } from '../utils/pdfGenerator';
 import { AsaasProposalDoc } from './documents/AsaasProposalDoc';
 import { MulticobrancaProposalDoc } from './documents/MulticobrancaProposalDoc';
@@ -77,6 +86,7 @@ interface ProposalSimulatorProps {
   onProceedToClientAcceptance: () => void;
   onUpdateSelectedServices?: (services: ContractServiceItem[]) => void;
   onUpdateReguaPortfolio?: (portfolio: ReguaPortfolioType) => void;
+  onUpdateCustomProject?: (config?: CustomProjectConfig) => void;
 }
 
 function deriveSelectionFromProposal(
@@ -84,12 +94,27 @@ function deriveSelectionFromProposal(
   fallbackTrack: ServiceTrack,
   fallbackPlanId: PlanId
 ) {
+  if (proposal.customProject) {
+    const extraCustom = (proposal.selectedServices || []).filter(
+      (s) => s.category === 'custom' && s.id !== 'serv-spec-gestao'
+    );
+    return {
+      includeAsaas: true,
+      selectedAsaasPlanId: 'personalizado' as PlanId,
+      includeRegua: false,
+      selectedReguaPlanId: 'regua-1k' as PlanId,
+      includeBpo: false,
+      customServices: extraCustom,
+      reguaPortfolio: 'multilagos' as ReguaPortfolioType,
+    };
+  }
+
   const services = proposal.selectedServices || [];
   if (services.length > 0) {
     const asaasItem = services.find((s) => s.category === 'asaas');
     const reguaItem = services.find((s) => s.category === 'regua-n8n');
     const bpoItem = services.find((s) => s.id === 'serv-bpo' || s.category === 'consultoria');
-    const customList = services.filter((s) => s.category === 'custom');
+    const customList = services.filter((s) => s.category === 'custom' && !s.id.startsWith('serv-spec-'));
 
     return {
       includeAsaas: !!asaasItem,
@@ -131,6 +156,7 @@ export const ProposalSimulator: React.FC<ProposalSimulatorProps> = ({
   onProceedToClientAcceptance,
   onUpdateSelectedServices,
   onUpdateReguaPortfolio,
+  onUpdateCustomProject,
 }) => {
   const [copiedLink, setCopiedLink] = useState(false);
   const [downloadingPdf, setDownloadingPdf] = useState(false);
@@ -199,8 +225,12 @@ export const ProposalSimulator: React.FC<ProposalSimulatorProps> = ({
     reguaId: PlanId,
     bpoOn: boolean,
     customList: ContractServiceItem[],
-    portfolioOverride?: ReguaPortfolioType
+    portfolioOverride?: ReguaPortfolioType,
+    finOverride?: ProposalFinancials,
+    markupOverride?: 'same' | 'table' | 'plus5' | 'plus10' | 'custom'
   ) => {
+    const baseFin = finOverride || fin;
+    const activeMarkupMode = markupOverride || installmentMarkupMode;
     const asaasObj = asaasPlans.find((p) => p.id === asaasId) || currentAsaasPlan;
     const reguaObj = reguaPlans.find((p) => p.id === reguaId) || currentReguaPlan;
     const activePortfolio = portfolioOverride || reguaPortfolio;
@@ -277,37 +307,38 @@ export const ProposalSimulator: React.FC<ProposalSimulatorProps> = ({
     const totalBaseSetup = items.reduce((acc, curr) => acc + (curr.setupPrice || 0), 0);
     const totalBaseMonthly = items.reduce((acc, curr) => acc + (curr.monthlyPrice || 0), 0);
 
-    const cashPrice = fin.setupDiscountApplied
-      ? Math.max(0, totalBaseSetup - (fin.setupDiscountValue || 0))
+    const cashPrice = baseFin.setupDiscountApplied
+      ? Math.max(0, totalBaseSetup - (baseFin.setupDiscountValue || 0))
       : totalBaseSetup;
 
     let instTotal = cashPrice;
-    if (installmentMarkupMode === 'table') {
+    if (activeMarkupMode === 'table') {
       instTotal = totalBaseSetup;
-    } else if (installmentMarkupMode === 'plus5') {
+    } else if (activeMarkupMode === 'plus5') {
       instTotal = Number((cashPrice * 1.05).toFixed(2));
-    } else if (installmentMarkupMode === 'plus10') {
+    } else if (activeMarkupMode === 'plus10') {
       instTotal = Number((cashPrice * 1.10).toFixed(2));
-    } else if (installmentMarkupMode === 'custom' && typeof fin.setupInstallmentTotal === 'number') {
-      instTotal = fin.setupInstallmentTotal;
+    } else if (activeMarkupMode === 'custom' && typeof baseFin.setupInstallmentTotal === 'number') {
+      instTotal = baseFin.setupInstallmentTotal;
     }
 
-    const setupMode: SetupPaymentMode = fin.setupPaymentMode === 'installments' ? 'installments' : 'cash';
-    const installmentsCount = Math.max(1, fin.setupInstallmentsCount || 3);
+    const setupMode: SetupPaymentMode = baseFin.setupPaymentMode === 'installments' ? 'installments' : 'cash';
+    const installmentsCount = Math.max(1, baseFin.setupInstallmentsCount || 3);
     const setupTotal = setupMode === 'installments' ? instTotal : cashPrice;
 
-    const monthlyTotal = fin.monthlyDiscountApplied
-      ? Math.max(0, totalBaseMonthly - (fin.monthlyDiscountValue || 0))
+    const monthlyTotal = baseFin.monthlyDiscountApplied
+      ? Math.max(0, totalBaseMonthly - (baseFin.monthlyDiscountValue || 0))
       : totalBaseMonthly;
 
-    const hasPrompt = fin.hasPromptPaymentDiscount !== false;
-    const promptPct = getEffectivePromptDiscountPercent({ ...fin, hasPromptPaymentDiscount: hasPrompt });
+    const hasPrompt = baseFin.hasPromptPaymentDiscount !== false;
+    const promptPct = getEffectivePromptDiscountPercent({ ...baseFin, hasPromptPaymentDiscount: hasPrompt });
     const monthlyWithPromptDiscount = calculateMonthlyWithPromptDiscount(monthlyTotal, hasPrompt, promptPct);
 
     onUpdateFinancials({
-      ...fin,
+      ...baseFin,
       setupPrice: totalBaseSetup,
       setupCashPrice: cashPrice,
+      setupDownPayment: baseFin.setupDownPayment || 0,
       setupInstallmentTotal: instTotal,
       setupInstallmentsCount: installmentsCount,
       setupPaymentMode: setupMode,
@@ -361,6 +392,7 @@ export const ProposalSimulator: React.FC<ProposalSimulatorProps> = ({
       setIncludeBpo(derived.includeBpo);
       setCustomServices(derived.customServices);
       setReguaPortfolio(derived.reguaPortfolio);
+      setInstallmentMarkupMode(activeProposal.customProject ? 'custom' : 'same');
       if (!activeProposal.selectedServices || activeProposal.selectedServices.length === 0) {
         updateServicesAndTotals(
           derived.includeAsaas,
@@ -375,7 +407,7 @@ export const ProposalSimulator: React.FC<ProposalSimulatorProps> = ({
     }
   }, [syncVersion, activeProposal, selectedServiceTrack, selectedPlanId]);
 
-  // Sync pricing ONLY when client count, pricing tiers, or plan catalog actually change
+  // Sync pricing ONLY when client count, pricing tiers, or plan catalog actually change (skip when Custom Project is active)
   useEffect(() => {
     const prev = prevPricingDepsRef.current;
     const changed =
@@ -385,32 +417,179 @@ export const ProposalSimulator: React.FC<ProposalSimulatorProps> = ({
 
     if (changed) {
       prevPricingDepsRef.current = { clientCount, pricingTiers, plans };
-      updateServicesAndTotals(includeAsaas, selectedAsaasPlanId, includeRegua, selectedReguaPlanId, includeBpo, customServices, reguaPortfolio);
+      if (!activeProposal.customProject) {
+        updateServicesAndTotals(includeAsaas, selectedAsaasPlanId, includeRegua, selectedReguaPlanId, includeBpo, customServices, reguaPortfolio);
+      }
     }
   }, [clientCount, pricingTiers, plans]);
 
-  // Preset Handlers
+  // Preset Handlers & Clean Reset when exiting Custom Project
+  const clearCustomProjectIfNeeded = (forceReset = false): {
+    cleanFin?: ProposalFinancials;
+    markupOverride?: 'same';
+    cleanCustomList: ContractServiceItem[];
+  } => {
+    const cleanCustomList = forceReset
+      ? []
+      : customServices.filter((s) => !s.id.startsWith('serv-spec-'));
+    if (cleanCustomList.length !== customServices.length) {
+      setCustomServices(cleanCustomList);
+    }
+
+    const wasCustomProject =
+      forceReset ||
+      Boolean(activeProposal.customProject) ||
+      Boolean(fin.setupDiscountReason?.includes('Projeto 2 Etapas')) ||
+      Boolean((fin.setupDownPayment || 0) > 0 && fin.setupInstallmentsCount === 6) ||
+      Boolean(fin.setupDiscountApplied && fin.setupDiscountValue > 0 && activeProposal.planId === 'personalizado') ||
+      Boolean(activeProposal.selectedServices?.some((s) => s.id.startsWith('serv-spec-')));
+
+    if (onUpdateCustomProject && activeProposal.customProject) {
+      onUpdateCustomProject(undefined);
+    }
+
+    if (wasCustomProject) {
+      setInstallmentMarkupMode('same');
+      const cleanFin: ProposalFinancials = {
+        ...fin,
+        setupDiscountApplied: false,
+        setupDiscountValue: 0,
+        setupDiscountReason: '',
+        setupPaymentMode: 'cash',
+        setupDownPayment: 0,
+        setupInstallmentTotal: undefined,
+        setupInstallmentsCount: 3,
+        monthlyDiscountApplied: false,
+        monthlyDiscountValue: 0,
+        monthlyDiscountReason: '',
+      };
+      return { cleanFin, markupOverride: 'same', cleanCustomList };
+    }
+
+    return { cleanCustomList };
+  };
+
+  const handleSelectPresetSpecPersonalizado = () => {
+    const preset: CustomProjectConfig = JSON.parse(JSON.stringify(SPEC_PERSONALIZADO_PRESET));
+    const tableSetup = preset.stages.reduce((s, st) => s + (st.tablePrice || 0), 0); // 4000
+    const fullMonthly = preset.monthlyPhases.reduce((s, mp) => s + (mp.monthlyAmount || 0), 0); // 728
+    const promptPct = getEffectivePromptDiscountPercent({ ...fin, hasPromptPaymentDiscount: true });
+    const effectivePromptPct = promptPct > 0 ? promptPct : 5;
+
+    setIncludeAsaas(true);
+    setSelectedAsaasPlanId('personalizado');
+    setIncludeRegua(false);
+    setIncludeBpo(false);
+    setCustomServices([]);
+    setInstallmentMarkupMode('custom');
+
+    onUpdateTrack('esteira-asaas');
+    onUpdatePlan('personalizado');
+    if (onUpdateCustomProject) onUpdateCustomProject(preset);
+    if (onUpdateSelectedServices) onUpdateSelectedServices(SPEC_PERSONALIZADO_SERVICES);
+    if (onUpdateCustomFeatures) onUpdateCustomFeatures(SPEC_PERSONALIZADO_FEATURES);
+
+    onUpdateFinancials({
+      ...fin,
+      setupPrice: tableSetup,
+      setupDiscountApplied: true,
+      setupDiscountValue: tableSetup - 1200,
+      setupDiscountReason: 'Condição Especial Projeto 2 Etapas (Tabela R$ 4.000,00)',
+      setupCashPrice: 1200,
+      setupDownPayment: 600,
+      setupInstallmentTotal: 1500,
+      setupInstallmentsCount: 6,
+      setupPaymentMode: 'installments',
+      setupTotal: 1500,
+      allowClientChooseSetupMode: true,
+      monthlyPrice: fullMonthly,
+      monthlyDiscountApplied: false,
+      monthlyDiscountValue: 0,
+      monthlyDiscountReason: '',
+      monthlyTotal: fullMonthly,
+      hasPromptPaymentDiscount: true,
+      promptPaymentDiscountPercent: effectivePromptPct,
+      monthlyWithPromptDiscount: calculateMonthlyWithPromptDiscount(fullMonthly, true, effectivePromptPct),
+      dueDay: fin.dueDay || 10,
+    });
+  };
+
+  const handleExitCustomProjectMode = () => {
+    const { cleanFin, markupOverride, cleanCustomList } = clearCustomProjectIfNeeded();
+    updateServicesAndTotals(
+      true,
+      'personalizado',
+      false,
+      selectedReguaPlanId,
+      false,
+      cleanCustomList,
+      reguaPortfolio,
+      cleanFin,
+      markupOverride
+    );
+  };
+
+  const syncCustomProjectTotals = (updatedProject: CustomProjectConfig) => {
+    if (onUpdateCustomProject) onUpdateCustomProject(updatedProject);
+
+    const totalTableSetup = updatedProject.stages.reduce((s, st) => s + (Number(st.tablePrice) || 0), 0);
+    const totalFullMonthly = updatedProject.monthlyPhases.reduce((s, mp) => s + (Number(mp.monthlyAmount) || 0), 0);
+    const monthlyTotal = fin.monthlyDiscountApplied
+      ? Math.max(0, totalFullMonthly - (fin.monthlyDiscountValue || 0))
+      : totalFullMonthly;
+    const hasPrompt = fin.hasPromptPaymentDiscount !== false;
+    const promptPct = getEffectivePromptDiscountPercent({ ...fin, hasPromptPaymentDiscount: hasPrompt });
+    const setupDet = getSetupBillingDetails(fin);
+
+    onUpdateFinancials({
+      ...fin,
+      setupPrice: totalTableSetup,
+      setupDiscountValue: Math.max(0, totalTableSetup - setupDet.cashPrice),
+      monthlyPrice: totalFullMonthly,
+      monthlyTotal,
+      monthlyWithPromptDiscount: calculateMonthlyWithPromptDiscount(monthlyTotal, hasPrompt, promptPct),
+    });
+
+    if (onUpdateSelectedServices) {
+      const updatedServices: ContractServiceItem[] = updatedProject.monthlyPhases.map((mp, idx) => ({
+        id: idx === 0 ? 'serv-spec-etapa1' : idx === 1 ? 'serv-spec-etapa2' : `serv-spec-phase-${idx}`,
+        name: `${mp.serviceName} (Início: ${mp.startMonthLabel})`,
+        category: idx === 0 ? 'asaas' : idx === 1 ? 'consultoria' : 'custom',
+        planId: 'personalizado',
+        setupPrice: updatedProject.stages[idx]?.tablePrice || 0,
+        monthlyPrice: Number(mp.monthlyAmount) || 0,
+        description: mp.includes,
+        features: updatedProject.stages[idx]?.deliverables,
+      }));
+      onUpdateSelectedServices(updatedServices);
+    }
+  };
+
   const handleSelectPresetCombo = () => {
+    const { cleanFin, markupOverride, cleanCustomList } = clearCustomProjectIfNeeded(true);
     setIncludeAsaas(true);
     setSelectedAsaasPlanId('pro');
     setIncludeRegua(true);
     setSelectedReguaPlanId('regua-3k');
     setIncludeBpo(false);
-    updateServicesAndTotals(true, 'pro', true, 'regua-3k', false, customServices);
+    updateServicesAndTotals(true, 'pro', true, 'regua-3k', false, cleanCustomList, reguaPortfolio, cleanFin, markupOverride);
   };
 
   const handleSelectPresetOnlyAsaas = () => {
+    const { cleanFin, markupOverride, cleanCustomList } = clearCustomProjectIfNeeded(true);
     setIncludeAsaas(true);
     setIncludeRegua(false);
     setIncludeBpo(false);
-    updateServicesAndTotals(true, selectedAsaasPlanId, false, selectedReguaPlanId, false, customServices);
+    updateServicesAndTotals(true, selectedAsaasPlanId === 'personalizado' ? 'pro' : selectedAsaasPlanId, false, selectedReguaPlanId, false, cleanCustomList, reguaPortfolio, cleanFin, markupOverride);
+    if (selectedAsaasPlanId === 'personalizado') setSelectedAsaasPlanId('pro');
   };
 
   const handleSelectPresetOnlyRegua = () => {
+    const { cleanFin, markupOverride, cleanCustomList } = clearCustomProjectIfNeeded(true);
     setIncludeAsaas(false);
     setIncludeRegua(true);
     setIncludeBpo(false);
-    updateServicesAndTotals(false, selectedAsaasPlanId, true, selectedReguaPlanId, false, customServices);
+    updateServicesAndTotals(false, selectedAsaasPlanId, true, selectedReguaPlanId, false, cleanCustomList, reguaPortfolio, cleanFin, markupOverride);
   };
 
   // Toggle individual service
@@ -418,41 +597,107 @@ export const ProposalSimulator: React.FC<ProposalSimulatorProps> = ({
     if (!val && !includeRegua && !includeBpo && customServices.length === 0) {
       return; // Keep at least one
     }
+    const resetRes = !val ? clearCustomProjectIfNeeded() : { cleanCustomList: customServices };
     setIncludeAsaas(val);
-    updateServicesAndTotals(val, selectedAsaasPlanId, includeRegua, selectedReguaPlanId, includeBpo, customServices);
+    updateServicesAndTotals(
+      val,
+      selectedAsaasPlanId,
+      includeRegua,
+      selectedReguaPlanId,
+      includeBpo,
+      resetRes.cleanCustomList,
+      reguaPortfolio,
+      resetRes.cleanFin,
+      resetRes.markupOverride
+    );
   };
 
   const handleToggleRegua = (val: boolean) => {
     if (!val && !includeAsaas && !includeBpo && customServices.length === 0) {
       return; // Keep at least one
     }
+    const { cleanFin, markupOverride, cleanCustomList } = clearCustomProjectIfNeeded();
     setIncludeRegua(val);
-    updateServicesAndTotals(includeAsaas, selectedAsaasPlanId, val, selectedReguaPlanId, includeBpo, customServices);
+    updateServicesAndTotals(
+      includeAsaas,
+      selectedAsaasPlanId,
+      val,
+      selectedReguaPlanId,
+      includeBpo,
+      cleanCustomList,
+      reguaPortfolio,
+      cleanFin,
+      markupOverride
+    );
   };
 
   const handleToggleBpo = (val: boolean) => {
+    const { cleanFin, markupOverride, cleanCustomList } = clearCustomProjectIfNeeded();
     setIncludeBpo(val);
-    updateServicesAndTotals(includeAsaas, selectedAsaasPlanId, includeRegua, selectedReguaPlanId, val, customServices);
+    updateServicesAndTotals(
+      includeAsaas,
+      selectedAsaasPlanId,
+      includeRegua,
+      selectedReguaPlanId,
+      val,
+      cleanCustomList,
+      reguaPortfolio,
+      cleanFin,
+      markupOverride
+    );
   };
 
   const handleSelectAsaasPlan = (planId: PlanId) => {
+    const resetRes = planId !== 'personalizado' ? clearCustomProjectIfNeeded() : { cleanCustomList: customServices };
     setSelectedAsaasPlanId(planId);
     setIncludeAsaas(true);
-    updateServicesAndTotals(true, planId, includeRegua, selectedReguaPlanId, includeBpo, customServices);
+    updateServicesAndTotals(
+      true,
+      planId,
+      includeRegua,
+      selectedReguaPlanId,
+      includeBpo,
+      resetRes.cleanCustomList,
+      reguaPortfolio,
+      resetRes.cleanFin,
+      resetRes.markupOverride
+    );
   };
 
   const handleSelectReguaPlan = (planId: PlanId) => {
+    const { cleanFin, markupOverride, cleanCustomList } = clearCustomProjectIfNeeded();
     setSelectedReguaPlanId(planId);
     setIncludeRegua(true);
-    updateServicesAndTotals(includeAsaas, selectedAsaasPlanId, true, planId, includeBpo, customServices, reguaPortfolio);
+    updateServicesAndTotals(
+      includeAsaas,
+      selectedAsaasPlanId,
+      true,
+      planId,
+      includeBpo,
+      cleanCustomList,
+      reguaPortfolio,
+      cleanFin,
+      markupOverride
+    );
   };
 
   const handleSelectReguaPortfolio = (portfolio: ReguaPortfolioType) => {
+    const { cleanFin, markupOverride, cleanCustomList } = clearCustomProjectIfNeeded();
     setReguaPortfolio(portfolio);
     if (onUpdateReguaPortfolio) {
       onUpdateReguaPortfolio(portfolio);
     }
-    updateServicesAndTotals(includeAsaas, selectedAsaasPlanId, includeRegua, selectedReguaPlanId, includeBpo, customServices, portfolio);
+    updateServicesAndTotals(
+      includeAsaas,
+      selectedAsaasPlanId,
+      includeRegua,
+      selectedReguaPlanId,
+      includeBpo,
+      cleanCustomList,
+      portfolio,
+      cleanFin,
+      markupOverride
+    );
   };
 
   const handleAddCustomService = (e: React.FormEvent) => {
@@ -628,6 +873,15 @@ export const ProposalSimulator: React.FC<ProposalSimulatorProps> = ({
     });
   };
 
+  const handleChangeSetupDownPayment = (val: number) => {
+    const setupDet = getSetupBillingDetails(fin);
+    const safeDown = Math.max(0, Math.min(setupDet.installmentTotal, Number(val) || 0));
+    onUpdateFinancials({
+      ...fin,
+      setupDownPayment: safeDown,
+    });
+  };
+
   // Monthly Discount, Due Day & Prompt Payment Discount (%) up to Day 05
   const handleToggleMonthlyDiscount = (applied: boolean) => {
     const discVal = applied ? (fin.monthlyDiscountValue || 50) : 0;
@@ -696,9 +950,12 @@ export const ProposalSimulator: React.FC<ProposalSimulatorProps> = ({
   };
 
   const handleSendWhatsAppToClient = () => {
-    const serviceNames = (activeProposal.selectedServices || [])
-      .map((s) => s.name)
-      .join(' + ') || currentAsaasPlan.name;
+    const customProj = activeProposal.customProject;
+    const serviceNames = customProj
+      ? `${customProj.projectTitle} (2 Etapas: Digitalização + Cobrança + ERP Clube Control)`
+      : (activeProposal.selectedServices || [])
+          .map((s) => s.name)
+          .join(' + ') || currentAsaasPlan.name;
 
     const setupDet = getSetupBillingDetails(fin);
     const promptPct = getEffectivePromptDiscountPercent(fin);
@@ -706,17 +963,19 @@ export const ProposalSimulator: React.FC<ProposalSimulatorProps> = ({
     const promptLine = hasPrompt
       ? ` (ou ${formatBRL(fin.monthlyWithPromptDiscount)} com ${formatCleanPercent(promptPct)}% de desconto até o dia 05)`
       : '';
-    const setupLine =
-      setupDet.mode === 'installments'
-        ? `${setupDet.installmentsCount}x de ${formatBRL(setupDet.installmentValue)} (Total parcelado: ${formatBRL(setupDet.installmentTotal)} | À vista: ${formatBRL(setupDet.cashPrice)})`
-        : `${formatBRL(setupDet.cashPrice)} à vista (ou em ${setupDet.installmentsCount}x de ${formatBRL(setupDet.installmentValue)})`;
+    const setupLine = setupDet.fullBillingNote;
+    const phasedSummary = customProj
+      ? `\n• Mensalidade Escalonada: ${customProj.monthlyPhases
+          .map((mp) => `${mp.serviceName} (${mp.startMonthLabel}): ${formatBRL(mp.monthlyAmount)}/mês`)
+          .join(' | ')}`
+      : '';
 
     const text = encodeURIComponent(
       `Olá! Aqui é o ${MULTILAGOS_INFO.representativeName} da Multilagos (Negócios & Tecnologia).\n\n` +
       `Conforme alinhamos em nossa reunião, elaborei sua proposta comercial personalizada (Nº ${activeProposal.id}):\n` +
       `• Serviços Contratados: ${serviceNames}\n` +
       `• Vigência: Tempo Indeterminado (sem vencimento preestabelecido)\n` +
-      `• Mensalidade: ${formatBRL(fin.monthlyTotal)}${promptLine}\n` +
+      `• Mensalidade Integral: ${formatBRL(fin.monthlyTotal)}${promptLine}${phasedSummary}\n` +
       `• Taxa de Setup / Implantação: ${setupLine}\n\n` +
       `Acesse o link seguro exclusivo para conferir o contrato mestre, preencher os dados da sua empresa e confirmar o aceite digital:\n` +
       `${clientShareUrl}`
@@ -725,13 +984,21 @@ export const ProposalSimulator: React.FC<ProposalSimulatorProps> = ({
   };
 
   const handleSendEmailToClient = () => {
-    const serviceNames = (activeProposal.selectedServices || [])
-      .map((s) => s.name)
-      .join(' + ') || currentAsaasPlan.name;
+    const customProj = activeProposal.customProject;
+    const serviceNames = customProj
+      ? `${customProj.projectTitle} (2 Etapas)`
+      : (activeProposal.selectedServices || [])
+          .map((s) => s.name)
+          .join(' + ') || currentAsaasPlan.name;
 
     const setupDet = getSetupBillingDetails(fin);
     const promptPct = getEffectivePromptDiscountPercent(fin);
     const hasPrompt = fin.hasPromptPaymentDiscount !== false && promptPct > 0;
+    const phasedEmailLine = customProj
+      ? `\n- Evolução Mensal Escalonada: ${customProj.monthlyPhases
+          .map((mp) => `${mp.serviceName} (${mp.startMonthLabel}: ${formatBRL(mp.monthlyAmount)})`)
+          .join(' + ')}`
+      : '';
 
     const subject = encodeURIComponent(`Proposta Comercial Multilagos - ${serviceNames} [Nº ${activeProposal.id}]`);
     const body = encodeURIComponent(
@@ -739,7 +1006,7 @@ export const ProposalSimulator: React.FC<ProposalSimulatorProps> = ({
       `Conforme nossa reunião, segue o link seguro da sua proposta comercial e Contrato Mestre vinculado (Nº ${activeProposal.contractMasterId}):\n\n` +
       `- Serviços: ${serviceNames}\n` +
       `- Vigência: Tempo Indeterminado (sem vencimento preestabelecido; aviso prévio de 30 dias)\n` +
-      `- Mensalidade Total: ${formatBRL(fin.monthlyTotal)} (Vencimento dia ${fin.dueDay || 10})${hasPrompt ? ` | Pagando até dia 05 (${formatCleanPercent(promptPct)}% desc.): ${formatBRL(fin.monthlyWithPromptDiscount)}` : ''}\n` +
+      `- Mensalidade Total: ${formatBRL(fin.monthlyTotal)} (Vencimento dia ${fin.dueDay || 10})${hasPrompt ? ` | Pagando até dia 05 (${formatCleanPercent(promptPct)}% desc.): ${formatBRL(fin.monthlyWithPromptDiscount)}` : ''}${phasedEmailLine}\n` +
       `- Implantação / Setup: ${setupDet.fullBillingNote}\n\n` +
       `Para formalizar a contratação e fazer o download dos documentos em PDF, acesse o link:\n` +
       `${clientShareUrl}\n\n` +
@@ -821,12 +1088,12 @@ export const ProposalSimulator: React.FC<ProposalSimulatorProps> = ({
             )}
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
             <button
               type="button"
               onClick={handleSelectPresetCombo}
               className={`p-3.5 rounded-xl border text-left transition-all cursor-pointer flex items-center justify-between ${
-                isCombo
+                isCombo && !activeProposal.customProject
                   ? 'bg-[#1D323C] border-[#D40B3A] ring-1 ring-[#D40B3A] text-white shadow-lg'
                   : 'bg-[#111F24] border-slate-800 hover:border-slate-700 text-slate-300'
               }`}
@@ -836,14 +1103,14 @@ export const ProposalSimulator: React.FC<ProposalSimulatorProps> = ({
                 <strong className="text-sm font-bold text-white block mt-0.5">Implantação Asaas + Régua de Cobrança</strong>
                 <span className="text-[11px] text-slate-400">Conta Digital + Notificações WhatsApp Automatizadas</span>
               </div>
-              <CheckCircle2 className={`w-5 h-5 shrink-0 ${isCombo ? 'text-[#D40B3A]' : 'text-slate-600'}`} />
+              <CheckCircle2 className={`w-5 h-5 shrink-0 ${isCombo && !activeProposal.customProject ? 'text-[#D40B3A]' : 'text-slate-600'}`} />
             </button>
 
             <button
               type="button"
               onClick={handleSelectPresetOnlyAsaas}
               className={`p-3.5 rounded-xl border text-left transition-all cursor-pointer flex items-center justify-between ${
-                includeAsaas && !includeRegua
+                includeAsaas && !includeRegua && !activeProposal.customProject
                   ? 'bg-[#1D323C] border-[#D40B3A] ring-1 ring-[#D40B3A] text-white shadow-lg'
                   : 'bg-[#111F24] border-slate-800 hover:border-slate-700 text-slate-300'
               }`}
@@ -853,14 +1120,14 @@ export const ProposalSimulator: React.FC<ProposalSimulatorProps> = ({
                 <strong className="text-sm font-bold text-white block mt-0.5">Apenas Implantação Asaas</strong>
                 <span className="text-[11px] text-slate-400">Conta homologada, NFS-e e Automações</span>
               </div>
-              <CheckCircle2 className={`w-5 h-5 shrink-0 ${includeAsaas && !includeRegua ? 'text-[#D40B3A]' : 'text-slate-600'}`} />
+              <CheckCircle2 className={`w-5 h-5 shrink-0 ${includeAsaas && !includeRegua && !activeProposal.customProject ? 'text-[#D40B3A]' : 'text-slate-600'}`} />
             </button>
 
             <button
               type="button"
               onClick={handleSelectPresetOnlyRegua}
               className={`p-3.5 rounded-xl border text-left transition-all cursor-pointer flex items-center justify-between ${
-                !includeAsaas && includeRegua
+                !includeAsaas && includeRegua && !activeProposal.customProject
                   ? 'bg-[#1D323C] border-[#D40B3A] ring-1 ring-[#D40B3A] text-white shadow-lg'
                   : 'bg-[#111F24] border-slate-800 hover:border-slate-700 text-slate-300'
               }`}
@@ -870,7 +1137,30 @@ export const ProposalSimulator: React.FC<ProposalSimulatorProps> = ({
                 <strong className="text-sm font-bold text-white block mt-0.5">Apenas Régua de Cobrança</strong>
                 <span className="text-[11px] text-slate-400">WhatsApp n8n sem trocar de banco</span>
               </div>
-              <CheckCircle2 className={`w-5 h-5 shrink-0 ${!includeAsaas && includeRegua ? 'text-[#D40B3A]' : 'text-slate-600'}`} />
+              <CheckCircle2 className={`w-5 h-5 shrink-0 ${!includeAsaas && includeRegua && !activeProposal.customProject ? 'text-[#D40B3A]' : 'text-slate-600'}`} />
+            </button>
+
+            <button
+              type="button"
+              onClick={handleSelectPresetSpecPersonalizado}
+              className={`p-3.5 rounded-xl border text-left transition-all cursor-pointer flex items-center justify-between ${
+                activeProposal.customProject
+                  ? 'bg-[#1D323C] border-emerald-500 ring-1 ring-emerald-500 text-white shadow-lg'
+                  : 'bg-[#111F24] border-slate-800 hover:border-emerald-700 text-slate-300'
+              }`}
+            >
+              <div>
+                <span className="text-[11px] font-extrabold text-emerald-400 block uppercase">
+                  ✨ Plano Personalizado · 2 Etapas
+                </span>
+                <strong className="text-sm font-bold text-white block mt-0.5">
+                  Digitalização + Asaas + ERP Clube Control
+                </strong>
+                <span className="text-[11px] text-slate-400 block">
+                  Entrada R$ 600 + 6x R$ 150 | Mensal escalonada (R$ 179 → R$ 728)
+                </span>
+              </div>
+              <CheckCircle2 className={`w-5 h-5 shrink-0 ${activeProposal.customProject ? 'text-emerald-400' : 'text-slate-600'}`} />
             </button>
           </div>
         </div>
@@ -983,14 +1273,21 @@ export const ProposalSimulator: React.FC<ProposalSimulatorProps> = ({
                           <div className="pt-1">
                             <div className="flex items-baseline gap-1">
                               <span className="text-2xl sm:text-3xl font-extrabold text-[#D40B3A] font-mono">
-                                {formatBRL(displayMonthly)}
+                                {p.id === 'personalizado' && activeProposal.customProject
+                                  ? formatBRL(fin.monthlyTotal)
+                                  : formatBRL(displayMonthly)}
                               </span>
                               <span className="text-xs text-slate-400">/mês</span>
                             </div>
                             <div className="text-xs text-slate-400 mt-1">
-                              Setup: <strong className="text-slate-200 font-mono">{formatBRL(displaySetup)}</strong>
+                              Setup:{' '}
+                              <strong className="text-slate-200 font-mono">
+                                {p.id === 'personalizado' && activeProposal.customProject
+                                  ? `${formatBRL(getSetupBillingDetails(fin).cashPrice)} à vista / ${formatBRL(getSetupBillingDetails(fin).installmentTotal)} parc.`
+                                  : formatBRL(displaySetup)}
+                              </strong>
                             </div>
-                            {clientCount > 0 && matchedTier && (
+                            {clientCount > 0 && matchedTier && !(p.id === 'personalizado' && activeProposal.customProject) && (
                               <div className="mt-1.5 text-[10px] text-emerald-400 bg-emerald-950/60 px-2 py-0.5 rounded border border-emerald-800/60 inline-flex items-center gap-1 font-mono">
                                 <span>Faixa: {matchedTier.label}</span>
                               </div>
@@ -1016,6 +1313,29 @@ export const ProposalSimulator: React.FC<ProposalSimulatorProps> = ({
                               <span>Selecionar Plano</span>
                             )}
                           </button>
+
+                          {p.id === 'personalizado' && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                activeProposal.customProject
+                                  ? handleExitCustomProjectMode()
+                                  : handleSelectPresetSpecPersonalizado()
+                              }
+                              className={`w-full py-2 px-2.5 rounded-xl font-bold text-[11px] flex items-center justify-center gap-1.5 transition-all cursor-pointer border ${
+                                activeProposal.customProject
+                                  ? 'bg-emerald-950/80 border-emerald-500 text-emerald-300 hover:bg-emerald-900/60'
+                                  : 'bg-[#111F24] border-emerald-700/70 text-emerald-400 hover:bg-emerald-950/50'
+                              }`}
+                            >
+                              <Layers className="w-3.5 h-3.5 shrink-0" />
+                              <span>
+                                {activeProposal.customProject
+                                  ? '✓ Projeto 2 Etapas Ativo (Clique p/ Padrão)'
+                                  : 'Carregar Projeto 2 Etapas (ERP + Digitalização)'}
+                              </span>
+                            </button>
+                          )}
 
                           {/* Checklist Oficial de Entregáveis */}
                           <div className="pt-3 border-t border-slate-800/80 space-y-2">
@@ -1044,6 +1364,304 @@ export const ProposalSimulator: React.FC<ProposalSimulatorProps> = ({
               </div>
             )}
           </div>
+
+          {/* PAINEL DEDICADO: Projeto Personalizado em Etapas (Digitalização + Asaas + ERP Clube Control) */}
+          {activeProposal.customProject && (() => {
+            const cp = activeProposal.customProject;
+            const scheduleRows = buildCustomDisbursementSchedule(fin, cp);
+            const promptPct = getEffectivePromptDiscountPercent(fin);
+            const hasPrompt = fin.hasPromptPaymentDiscount !== false && promptPct > 0;
+
+            return (
+              <div className="p-6 rounded-2xl border-2 border-emerald-600/80 bg-[#16242A] shadow-2xl space-y-6">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-4 border-b border-slate-700 gap-3">
+                  <div>
+                    <span className="text-[11px] font-extrabold uppercase tracking-wider text-emerald-400 flex items-center gap-1.5">
+                      <Layers className="w-4 h-4" />
+                      <span>Modo Plano Personalizado em Etapas Ativo · Condições Sob Medida</span>
+                    </span>
+                    <h3 className="text-xl font-bold text-white font-display mt-0.5">
+                      {cp.projectTitle}
+                    </h3>
+                    <p className="text-xs text-slate-300 mt-0.5">
+                      Edite etapas, mensalidades escalonadas por mês de entrada e acompanhe a tabela de desembolso em tempo real na Proposta e no Portal do Cliente.
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-2 self-start sm:self-auto">
+                    <button
+                      type="button"
+                      onClick={handleSelectPresetSpecPersonalizado}
+                      className="px-3 py-1.5 rounded-lg bg-[#111F24] hover:bg-slate-800 text-emerald-400 border border-emerald-700/70 text-xs font-bold cursor-pointer"
+                    >
+                      Restaurar Valores Originais SPEC
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleExitCustomProjectMode}
+                      className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-rose-950 text-slate-300 hover:text-rose-300 border border-slate-700 text-xs font-bold cursor-pointer"
+                    >
+                      Voltar ao Plano Padrão
+                    </button>
+                  </div>
+                </div>
+
+                {/* Título / Subtítulo / Base */}
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+                  <div>
+                    <label className="text-slate-300 font-semibold block mb-1">Título do Projeto na Proposta:</label>
+                    <input
+                      type="text"
+                      value={cp.projectTitle}
+                      onChange={(e) => syncCustomProjectTotals({ ...cp, projectTitle: e.target.value })}
+                      className="w-full px-3 py-2 bg-[#111F24] border border-slate-700 rounded-xl text-white focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-slate-300 font-semibold block mb-1">Subtítulo / Escopo Resumido:</label>
+                    <input
+                      type="text"
+                      value={cp.projectSubtitle}
+                      onChange={(e) => syncCustomProjectTotals({ ...cp, projectSubtitle: e.target.value })}
+                      className="w-full px-3 py-2 bg-[#111F24] border border-slate-700 rounded-xl text-white focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-slate-300 font-semibold block mb-1">Diagnóstico da Base / Acervo:</label>
+                    <input
+                      type="text"
+                      value={cp.targetAudienceLabel || ''}
+                      onChange={(e) => syncCustomProjectTotals({ ...cp, targetAudienceLabel: e.target.value })}
+                      className="w-full px-3 py-2 bg-[#111F24] border border-slate-700 rounded-xl text-white focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                    />
+                  </div>
+                </div>
+
+                {/* Etapas de Implantação */}
+                <div className="space-y-2.5">
+                  <span className="text-xs font-bold uppercase tracking-wider text-slate-300 block">
+                    Etapas de Implantação & Valores de Tabela (Setup):
+                  </span>
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                    {cp.stages.map((st, sIdx) => (
+                      <div key={sIdx} className="p-4 rounded-xl bg-[#111F24] border border-slate-800 space-y-3 text-xs">
+                        <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-800">
+                          <span className="text-xs font-extrabold uppercase text-[#D40B3A]">
+                            {st.stageLabel}
+                          </span>
+                          <div className="flex items-center gap-2">
+                            <span className="text-[11px] text-slate-400">Prazo:</span>
+                            <input
+                              type="text"
+                              value={st.durationLabel}
+                              onChange={(e) => {
+                                const stages = cp.stages.map((item, idx) =>
+                                  idx === sIdx ? { ...item, durationLabel: e.target.value } : item
+                                );
+                                syncCustomProjectTotals({ ...cp, stages });
+                              }}
+                              className="w-40 px-2 py-1 bg-[#16242A] border border-slate-700 rounded-lg text-emerald-400 font-mono font-bold text-[11px]"
+                            />
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                          <div className="sm:col-span-2">
+                            <label className="text-slate-400 block mb-1 text-[11px]">Nome da Etapa:</label>
+                            <input
+                              type="text"
+                              value={st.title}
+                              onChange={(e) => {
+                                const stages = cp.stages.map((item, idx) =>
+                                  idx === sIdx ? { ...item, title: e.target.value } : item
+                                );
+                                syncCustomProjectTotals({ ...cp, stages });
+                              }}
+                              className="w-full px-2.5 py-1.5 bg-[#16242A] border border-slate-700 rounded-lg text-white font-semibold"
+                            />
+                          </div>
+                          <div>
+                            <label className="text-slate-400 block mb-1 text-[11px]">Valor Tabela (R$):</label>
+                            <input
+                              type="number"
+                              min="0"
+                              step="50"
+                              value={st.tablePrice}
+                              onChange={(e) => {
+                                const stages = cp.stages.map((item, idx) =>
+                                  idx === sIdx ? { ...item, tablePrice: Number(e.target.value) || 0 } : item
+                                );
+                                syncCustomProjectTotals({ ...cp, stages });
+                              }}
+                              className="w-full px-2.5 py-1.5 bg-[#16242A] border border-slate-700 rounded-lg text-white font-mono font-bold text-right"
+                            />
+                          </div>
+                        </div>
+
+                        <ul className="space-y-1 pt-1 border-t border-slate-800/80">
+                          {st.deliverables.map((del, dIdx) => (
+                            <li key={dIdx} className="flex items-start gap-1.5 text-[11px] text-slate-300">
+                              <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
+                              <span>{del}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Mensalidades Escalonadas */}
+                <div className="space-y-2.5">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <span className="text-xs font-bold uppercase tracking-wider text-slate-300">
+                      Mensalidades Escalonadas (Cada serviço entra quando fica pronto):
+                    </span>
+                    <span className="text-xs font-mono text-emerald-400">
+                      Integral após todas etapas: <strong>{formatBRL(fin.monthlyTotal)}/mês</strong>
+                      {hasPrompt ? ` · Até dia 05 (-${formatCleanPercent(promptPct)}%): ${formatBRL(fin.monthlyWithPromptDiscount)}/mês` : ''}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+                    {cp.monthlyPhases.map((mp, mIdx) => (
+                      <div key={mIdx} className="p-3.5 rounded-xl bg-[#111F24] border border-slate-800 space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <input
+                            type="text"
+                            value={mp.serviceName}
+                            onChange={(e) => {
+                              const monthlyPhases = cp.monthlyPhases.map((item, idx) =>
+                                idx === mIdx ? { ...item, serviceName: e.target.value } : item
+                              );
+                              syncCustomProjectTotals({ ...cp, monthlyPhases });
+                            }}
+                            className="flex-1 px-2 py-1 bg-[#16242A] border border-slate-700 rounded-lg text-white font-bold text-xs"
+                          />
+                          <input
+                            type="text"
+                            value={mp.startMonthLabel}
+                            onChange={(e) => {
+                              const monthlyPhases = cp.monthlyPhases.map((item, idx) =>
+                                idx === mIdx ? { ...item, startMonthLabel: e.target.value } : item
+                              );
+                              syncCustomProjectTotals({ ...cp, monthlyPhases });
+                            }}
+                            className="w-20 px-2 py-1 bg-emerald-950/60 border border-emerald-700/70 rounded-lg text-emerald-300 font-mono font-bold text-center text-[11px]"
+                            title="Ex: Mês 2"
+                          />
+                        </div>
+
+                        <input
+                          type="text"
+                          value={mp.includes}
+                          onChange={(e) => {
+                            const monthlyPhases = cp.monthlyPhases.map((item, idx) =>
+                              idx === mIdx ? { ...item, includes: e.target.value } : item
+                            );
+                            syncCustomProjectTotals({ ...cp, monthlyPhases });
+                          }}
+                          className="w-full px-2 py-1 bg-[#16242A] border border-slate-800 rounded-lg text-slate-300 text-[11px]"
+                        />
+
+                        <div className="flex items-center justify-between pt-1 border-t border-slate-800">
+                          <span className="text-[11px] text-slate-400">Mensalidade (R$):</span>
+                          <input
+                            type="number"
+                            min="0"
+                            step="10"
+                            value={mp.monthlyAmount}
+                            onChange={(e) => {
+                              const monthlyPhases = cp.monthlyPhases.map((item, idx) =>
+                                idx === mIdx ? { ...item, monthlyAmount: Number(e.target.value) || 0 } : item
+                              );
+                              syncCustomProjectTotals({ ...cp, monthlyPhases });
+                            }}
+                            className="w-28 px-2.5 py-1 bg-[#16242A] border border-slate-700 rounded-lg text-right text-[#D40B3A] font-mono font-extrabold"
+                          />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Tabela Ao Vivo de Evolução do Desembolso (Mês 1 em diante) */}
+                <div className="p-4 rounded-xl bg-[#111F24] border border-slate-800 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold uppercase tracking-wider text-white">
+                      Evolução Mensal do Desembolso (Setup Parcelado + Mensalidades Escalonadas)
+                    </span>
+                    <span className="text-[11px] text-slate-400">
+                      Desconto de pontualidade incide somente sobre as mensalidades
+                    </span>
+                  </div>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs border-collapse">
+                      <thead>
+                        <tr className="border-b border-slate-800 text-slate-400 text-[11px] uppercase">
+                          <th className="py-1.5 px-2">Período</th>
+                          <th className="py-1.5 px-2">Implantação (Setup)</th>
+                          <th className="py-1.5 px-2">Mensalidade Ativa</th>
+                          <th className="py-1.5 px-2 text-right">Total Padrão</th>
+                          {hasPrompt && (
+                            <th className="py-1.5 px-2 text-right text-emerald-400">
+                              Até dia 05 (-{formatCleanPercent(promptPct)}%)
+                            </th>
+                          )}
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-800/70">
+                        {scheduleRows.map((row, rIdx) => (
+                          <tr key={rIdx} className="hover:bg-slate-800/30">
+                            <td className="py-1.5 px-2 font-bold text-white">{row.monthLabel}</td>
+                            <td className="py-1.5 px-2 font-mono text-slate-300">{row.setupLabel}</td>
+                            <td className="py-1.5 px-2 font-mono text-slate-300">{row.monthlyLabel}</td>
+                            <td className="py-1.5 px-2 text-right font-mono font-bold text-white">
+                              {formatBRL(row.totalStandard)}
+                            </td>
+                            {hasPrompt && (
+                              <td className="py-1.5 px-2 text-right font-mono font-bold text-emerald-400">
+                                {row.totalWithPromptDiscount !== null
+                                  ? formatBRL(row.totalWithPromptDiscount)
+                                  : '—'}
+                              </td>
+                            )}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+
+                {/* Resumo dos 24 Módulos do ERP Clube Control */}
+                <div className="p-4 rounded-xl bg-[#111F24] border border-slate-800 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold uppercase tracking-wider text-emerald-400">
+                      ERP Clube Control · 24 Módulos Inclusos em 5 Grupos
+                    </span>
+                    <span className="text-[11px] text-slate-400">
+                      Usuários e associados ilimitados · Backup automático diário
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2 text-[11px]">
+                    {ERP_CLUBE_CONTROL_MODULE_GROUPS.map((grp, gIdx) => (
+                      <div key={gIdx} className="p-2.5 rounded-lg bg-[#16242A] border border-slate-800 space-y-1">
+                        <strong className="text-white block text-[11px]">{grp.group}</strong>
+                        <ul className="space-y-0.5 text-slate-300">
+                          {grp.modules.map((mName, mIdx) => (
+                            <li key={mIdx} className="flex items-center gap-1">
+                              <span className="text-emerald-400">•</span>
+                              <span>{mName}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
 
           {/* Serviços Adicionais (Régua WhatsApp, BPO e Personalizados) */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
@@ -1396,15 +2014,46 @@ export const ProposalSimulator: React.FC<ProposalSimulatorProps> = ({
                 <span className="text-xs font-mono font-bold text-rose-400 bg-rose-950/80 px-3 py-1.5 rounded-lg border border-rose-800 flex items-center gap-1.5">
                   <Calendar className="w-3.5 h-3.5" />
                   <span>
-                    {!includeAsaas && includeRegua 
-                      ? 'Tempo Total: Até 5 dias úteis' 
+                    {activeProposal.customProject
+                      ? '2 Etapas · ~105 a 120 dias (Meses 1 a 4)'
+                      : !includeAsaas && includeRegua
+                      ? 'Tempo Total: Até 5 dias úteis'
                       : 'Tempo Total: 20 dias'}
                   </span>
                 </span>
               </div>
             </div>
 
-            {!includeAsaas && includeRegua ? (
+            {activeProposal.customProject ? (
+              <div className="space-y-4">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {activeProposal.customProject.stages.map((st, idx) => (
+                    <div key={idx} className="p-4 rounded-xl bg-[#111F24] border border-slate-800 space-y-2">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] font-bold text-[#D40B3A] uppercase tracking-wider">
+                          {st.stageLabel}
+                        </span>
+                        <span className="text-xs font-mono font-bold text-emerald-400 bg-emerald-950/60 px-2.5 py-0.5 rounded border border-emerald-800/80">
+                          {st.durationLabel}
+                        </span>
+                      </div>
+                      <h5 className="text-sm font-bold text-white">{st.title}</h5>
+                      <ul className="space-y-1 text-xs text-slate-300 pt-1">
+                        {st.deliverables.map((d, dIdx) => (
+                          <li key={dIdx} className="flex items-start gap-1.5">
+                            <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
+                            <span>{d}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  ))}
+                </div>
+                <div className="p-3 bg-emerald-950/30 border border-emerald-800/50 rounded-xl text-xs text-emerald-200">
+                  ✓ <strong>Atualização cadastral contínua:</strong> iniciada na Etapa 1 sem data de término; não bloqueia a entrega das etapas.
+                </div>
+              </div>
+            ) : !includeAsaas && includeRegua ? (
               // Somente Régua de Cobrança
               <div className="space-y-3">
                 <div className="p-3 bg-amber-950/30 border border-amber-800/50 rounded-xl text-xs text-amber-200">
@@ -2047,7 +2696,7 @@ export const ProposalSimulator: React.FC<ProposalSimulatorProps> = ({
                     )}
                   </div>
 
-                  {/* Preço Parcelado + Quantidade de Parcelas */}
+                  {/* Preço Parcelado + Entrada + Quantidade de Parcelas */}
                   <div className="p-3.5 rounded-xl bg-[#16242A] border border-slate-700/80 space-y-3 text-xs">
                     <div className="flex items-center justify-between">
                       <span className="font-bold text-slate-200 flex items-center gap-1.5">
@@ -2065,6 +2714,27 @@ export const ProposalSimulator: React.FC<ProposalSimulatorProps> = ({
                         value={setupDet.installmentTotal}
                         onChange={(e) => handleChangeSetupInstallmentTotalDirect(Number(e.target.value))}
                         className="w-32 px-2.5 py-1 bg-[#111F24] border border-slate-700 rounded-lg text-right text-white font-mono font-bold focus:outline-none focus:ring-1 focus:ring-[#D40B3A]"
+                      />
+                    </div>
+
+                    {/* Entrada no Parcelamento (opcional) */}
+                    <div className="flex items-center justify-between pt-1.5 border-t border-slate-800/70">
+                      <div>
+                        <span className="text-[11px] font-semibold text-slate-300 block">
+                          Entrada no Parcelamento (R$):
+                        </span>
+                        <span className="text-[10px] text-slate-500">
+                          Opcional (ex: R$ 600 entrada + saldo em parcelas)
+                        </span>
+                      </div>
+                      <input
+                        type="number"
+                        min="0"
+                        max={setupDet.installmentTotal}
+                        step="50"
+                        value={setupDet.downPayment}
+                        onChange={(e) => handleChangeSetupDownPayment(Number(e.target.value))}
+                        className="w-32 px-2.5 py-1 bg-[#111F24] border border-slate-700 rounded-lg text-right text-emerald-400 font-mono font-bold focus:outline-none focus:ring-1 focus:ring-emerald-500"
                       />
                     </div>
 
@@ -2095,7 +2765,7 @@ export const ProposalSimulator: React.FC<ProposalSimulatorProps> = ({
                     {/* Quantidade de Parcelas */}
                     <div className="pt-2 border-t border-slate-800 space-y-2">
                       <div className="flex items-center justify-between">
-                        <span className="text-[11px] font-semibold text-slate-300">Quantidade de Parcelas:</span>
+                        <span className="text-[11px] font-semibold text-slate-300">Quantidade de Parcelas (após entrada):</span>
                         <div className="flex items-center gap-1.5">
                           <input
                             type="number"
@@ -2129,9 +2799,11 @@ export const ProposalSimulator: React.FC<ProposalSimulatorProps> = ({
 
                     {/* Resumo pronto para subir cobrança */}
                     <div className="p-2.5 rounded-lg bg-[#111F24] border border-emerald-800/60 flex items-center justify-between">
-                      <span className="text-[11px] text-slate-300">Valor da Parcela no Asaas:</span>
+                      <span className="text-[11px] text-slate-300">Condição Parcelada no Asaas:</span>
                       <span className="font-mono font-extrabold text-emerald-400 text-sm">
-                        {setupDet.installmentsCount}x de {formatBRL(setupDet.installmentValue)}
+                        {setupDet.downPayment > 0
+                          ? `Entrada ${formatBRL(setupDet.downPayment)} + ${setupDet.installmentsCount}x de ${formatBRL(setupDet.installmentValue)}`
+                          : `${setupDet.installmentsCount}x de ${formatBRL(setupDet.installmentValue)}`}
                       </span>
                     </div>
                   </div>
@@ -2152,12 +2824,17 @@ export const ProposalSimulator: React.FC<ProposalSimulatorProps> = ({
                     <div>
                       <span className="text-slate-400 block">Setup Contratado ({setupDet.mode === 'installments' ? 'Parcelado' : 'À Vista'}):</span>
                       <span className="text-[10.5px] text-slate-500 font-mono">
-                        À vista: {formatBRL(setupDet.cashPrice)} · Parcelado: {setupDet.installmentsCount}x {formatBRL(setupDet.installmentValue)}
+                        À vista: {formatBRL(setupDet.cashPrice)} · Parcelado:{' '}
+                        {setupDet.downPayment > 0
+                          ? `Ent. ${formatBRL(setupDet.downPayment)} + ${setupDet.installmentsCount}x ${formatBRL(setupDet.installmentValue)}`
+                          : `${setupDet.installmentsCount}x ${formatBRL(setupDet.installmentValue)}`}
                       </span>
                     </div>
-                    <span className="text-xl font-bold text-white font-mono">
+                    <span className="text-lg sm:text-xl font-bold text-white font-mono text-right">
                       {setupDet.mode === 'installments'
-                        ? `${setupDet.installmentsCount}x ${formatBRL(setupDet.installmentValue)}`
+                        ? setupDet.downPayment > 0
+                          ? `Ent. ${formatBRL(setupDet.downPayment)} + ${setupDet.installmentsCount}x ${formatBRL(setupDet.installmentValue)}`
+                          : `${setupDet.installmentsCount}x ${formatBRL(setupDet.installmentValue)}`
                         : formatBRL(setupDet.cashPrice)}
                     </span>
                   </div>
@@ -2396,7 +3073,7 @@ export const ProposalSimulator: React.FC<ProposalSimulatorProps> = ({
                     </span>
                   </div>
                   <span className="text-[11px] font-mono text-emerald-400">
-                    ✓ Sincronizado: {summaryServices} · Setup {setupDet.mode === 'installments' ? `${setupDet.installmentsCount}x ${formatBRL(setupDet.installmentValue)}` : `${formatBRL(setupDet.cashPrice)} à vista`} · Mensal {formatBRL(fin.monthlyTotal)}{hasPrompt ? ` (${formatCleanPercent(promptPct)}% até dia 05)` : ''}
+                    ✓ Sincronizado: {activeProposal.customProject ? activeProposal.customProject.projectTitle : summaryServices} · Setup {setupDet.shortSummary} · Mensal {formatBRL(fin.monthlyTotal)}{hasPrompt ? ` (${formatCleanPercent(promptPct)}% até dia 05)` : ''}
                   </span>
                 </div>
 
@@ -2486,7 +3163,9 @@ export const ProposalSimulator: React.FC<ProposalSimulatorProps> = ({
                 }`}
               >
                 <FileText className="w-3.5 h-3.5" />
-                <span>Prévia: Proposta Oficial ({includeAsaas && includeRegua ? 'Combo Integrado' : (selectedServiceTrack === 'esteira-asaas' ? 'Asaas' : 'Multicobrança')})</span>
+                <span>
+                  Prévia: Proposta Oficial ({activeProposal.customProject ? 'Projeto Personalizado 2 Etapas' : includeAsaas && includeRegua ? 'Combo Integrado' : (selectedServiceTrack === 'esteira-asaas' ? 'Asaas' : 'Multicobrança')})
+                </span>
               </button>
 
               <button

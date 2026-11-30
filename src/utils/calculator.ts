@@ -7,8 +7,9 @@ import {
   ProposalFinancials,
   ReguaPortfolioType,
   SetupPaymentMode,
+  CustomProjectConfig,
 } from '../types';
-import { ALL_INITIAL_PLANS } from '../data/mockData';
+import { ALL_INITIAL_PLANS, SPEC_PERSONALIZADO_PRESET } from '../data/mockData';
 
 export function formatBRL(value: number): string {
   return new Intl.NumberFormat('pt-BR', {
@@ -65,6 +66,7 @@ export function calculateMonthlyWithPromptDiscount(
 export interface SetupBillingDetails {
   mode: SetupPaymentMode;
   cashPrice: number;
+  downPayment: number;
   installmentTotal: number;
   installmentsCount: number;
   installmentValue: number;
@@ -84,23 +86,35 @@ export function getSetupBillingDetails(fin: ProposalFinancials): SetupBillingDet
     typeof fin.setupInstallmentTotal === 'number' && Number.isFinite(fin.setupInstallmentTotal)
       ? Math.max(0, fin.setupInstallmentTotal)
       : (mode === 'installments' ? fin.setupTotal : cashPrice);
+  const rawDown =
+    typeof fin.setupDownPayment === 'number' && Number.isFinite(fin.setupDownPayment)
+      ? Math.max(0, fin.setupDownPayment)
+      : 0;
+  const downPayment = Math.min(installmentTotal, rawDown);
   const installmentsCount = Math.max(1, Math.round(fin.setupInstallmentsCount || 3));
-  const installmentValue = Number((installmentTotal / installmentsCount).toFixed(2));
+  const remainingAfterDown = Math.max(0, installmentTotal - downPayment);
+  const installmentValue = Number((remainingAfterDown / installmentsCount).toFixed(2));
   const contractedTotal = mode === 'installments' ? installmentTotal : cashPrice;
+
+  const installmentLabel =
+    downPayment > 0
+      ? `Entrada de ${formatBRL(downPayment)} + ${installmentsCount}x de ${formatBRL(installmentValue)}`
+      : `${installmentsCount}x de ${formatBRL(installmentValue)}`;
 
   const shortSummary =
     mode === 'installments'
-      ? `Parcelado em ${installmentsCount}x de ${formatBRL(installmentValue)} (Total ${formatBRL(installmentTotal)})`
+      ? `Parcelado: ${installmentLabel} (Total ${formatBRL(installmentTotal)})`
       : `À vista: ${formatBRL(cashPrice)}`;
 
   const fullBillingNote =
     mode === 'installments'
-      ? `Parcelado em ${installmentsCount}x de ${formatBRL(installmentValue)} (Total parcelado: ${formatBRL(installmentTotal)} | Preço à vista: ${formatBRL(cashPrice)})`
-      : `À vista por ${formatBRL(cashPrice)} (Opção parcelada: ${installmentsCount}x de ${formatBRL(installmentValue)} = ${formatBRL(installmentTotal)})`;
+      ? `${installmentLabel} (Total parcelado: ${formatBRL(installmentTotal)} | Preço à vista: ${formatBRL(cashPrice)})`
+      : `À vista por ${formatBRL(cashPrice)} (Opção parcelada: ${installmentLabel} = ${formatBRL(installmentTotal)})`;
 
   return {
     mode,
     cashPrice,
+    downPayment,
     installmentTotal,
     installmentsCount,
     installmentValue,
@@ -108,6 +122,143 @@ export function getSetupBillingDetails(fin: ProposalFinancials): SetupBillingDet
     shortSummary,
     fullBillingNote,
   };
+}
+
+export interface CustomDisbursementRow {
+  monthLabel: string;
+  setupAmount: number;
+  setupLabel: string;
+  monthlyAmount: number;
+  monthlyLabel: string;
+  totalStandard: number;
+  totalWithPromptDiscount: number | null;
+}
+
+function parseStartMonthNumber(label: string, fallbackIndex: number): number {
+  const match = String(label || '').match(/(\d+)/);
+  if (match) {
+    const n = parseInt(match[1], 10);
+    if (Number.isFinite(n) && n >= 1) return n;
+  }
+  return fallbackIndex + 2;
+}
+
+export function buildCustomDisbursementSchedule(
+  fin: ProposalFinancials,
+  customProject: CustomProjectConfig
+): CustomDisbursementRow[] {
+  const setupDet = getSetupBillingDetails(fin);
+  const promptPct = getEffectivePromptDiscountPercent(fin);
+  const hasPrompt = fin.hasPromptPaymentDiscount !== false && promptPct > 0;
+  const discountRatio = hasPrompt ? 1 - promptPct / 100 : 1;
+
+  const phases = (customProject.monthlyPhases || []).map((p, idx) => ({
+    ...p,
+    startMonth: parseStartMonthNumber(p.startMonthLabel, idx),
+  }));
+
+  const maxPhaseMonth = phases.reduce((max, p) => Math.max(max, p.startMonth), 1);
+  const setupLastMonth =
+    setupDet.downPayment > 0
+      ? 1 + setupDet.installmentsCount
+      : setupDet.installmentsCount;
+  const steadyMonth = Math.max(maxPhaseMonth, setupLastMonth) + 1;
+
+  interface RawMonthPoint {
+    month: number;
+    setupAmount: number;
+    setupNote: string;
+    monthlyAmount: number;
+  }
+
+  const rawPoints: RawMonthPoint[] = [];
+  for (let m = 1; m <= steadyMonth; m++) {
+    let setupAmount = 0;
+    let setupNote = 'Quitada';
+
+    if (setupDet.downPayment > 0) {
+      if (m === 1) {
+        setupAmount = setupDet.downPayment;
+        setupNote = 'Entrada';
+      } else if (m >= 2 && m <= 1 + setupDet.installmentsCount) {
+        setupAmount = setupDet.installmentValue;
+        setupNote = `Parcela ${m - 1}/${setupDet.installmentsCount}`;
+      }
+    } else if (m >= 1 && m <= setupDet.installmentsCount) {
+      setupAmount = setupDet.installmentValue;
+      setupNote = `Parcela ${m}/${setupDet.installmentsCount}`;
+    }
+
+    const monthlyAmount = phases
+      .filter((p) => p.startMonth <= m)
+      .reduce((sum, p) => sum + (Number(p.monthlyAmount) || 0), 0);
+
+    rawPoints.push({
+      month: m,
+      setupAmount: Number(setupAmount.toFixed(2)),
+      setupNote,
+      monthlyAmount: Number(monthlyAmount.toFixed(2)),
+    });
+  }
+
+  const rows: CustomDisbursementRow[] = [];
+  let i = 0;
+  while (i < rawPoints.length) {
+    const start = rawPoints[i];
+    const isLastSteady = i === rawPoints.length - 1;
+
+    if (isLastSteady) {
+      const promptMonthly = Number((start.monthlyAmount * discountRatio).toFixed(2));
+      rows.push({
+        monthLabel: `Mês ${start.month} em diante`,
+        setupAmount: 0,
+        setupLabel: 'Quitada',
+        monthlyAmount: start.monthlyAmount,
+        monthlyLabel: start.monthlyAmount > 0 ? formatBRL(start.monthlyAmount) : 'R$ 0,00',
+        totalStandard: start.monthlyAmount,
+        totalWithPromptDiscount:
+          hasPrompt && start.monthlyAmount > 0 ? promptMonthly : null,
+      });
+      break;
+    }
+
+    let j = i;
+    while (
+      j + 1 < rawPoints.length - 1 &&
+      rawPoints[j + 1].setupAmount === start.setupAmount &&
+      rawPoints[j + 1].monthlyAmount === start.monthlyAmount
+    ) {
+      j++;
+    }
+
+    const end = rawPoints[j];
+    const monthLabel = j > i ? `Meses ${start.month} a ${end.month}` : `Mês ${start.month}`;
+    const setupLabel =
+      start.setupAmount > 0
+        ? `${formatBRL(start.setupAmount)} (${start.setupNote === 'Entrada' ? 'Entrada' : j > i ? `${start.setupNote.replace('Parcela ', '')}–${end.setupNote.replace('Parcela ', '')}` : start.setupNote})`
+        : 'Quitada';
+    const monthlyLabel = start.monthlyAmount > 0 ? formatBRL(start.monthlyAmount) : 'Sem mensalidade';
+    const totalStandard = Number((start.setupAmount + start.monthlyAmount).toFixed(2));
+    const discountedMonthly = Number((start.monthlyAmount * discountRatio).toFixed(2));
+    const totalWithPromptDiscount =
+      hasPrompt && start.monthlyAmount > 0
+        ? Number((start.setupAmount + discountedMonthly).toFixed(2))
+        : null;
+
+    rows.push({
+      monthLabel,
+      setupAmount: start.setupAmount,
+      setupLabel,
+      monthlyAmount: start.monthlyAmount,
+      monthlyLabel,
+      totalStandard,
+      totalWithPromptDiscount,
+    });
+
+    i = j + 1;
+  }
+
+  return rows;
 }
 
 const DEFAULT_CLIENT_PORTFOLIO_MONTHLY: Record<string, number> = {
@@ -590,6 +741,7 @@ export function encodeProposalToUrlParam(proposal: CommercialProposal): string {
       sT: setupDetails.contractedTotal,
       sPM: setupDetails.mode,
       sCP: setupDetails.cashPrice,
+      sDP: setupDetails.downPayment,
       sIT: setupDetails.installmentTotal,
       sIC: setupDetails.installmentsCount,
       sAC: proposal.financials.allowClientChooseSetupMode !== false,
@@ -628,6 +780,39 @@ export function encodeProposalToUrlParam(proposal: CommercialProposal): string {
 
     if (savedWebhookUrl) {
       compact.wh = savedWebhookUrl;
+    }
+
+    if (proposal.customProject) {
+      const cp = proposal.customProject;
+      compact.cPr = {
+        t: cp.templateId,
+        pt: cp.projectTitle,
+        ps: cp.projectSubtitle,
+        ta: cp.targetAudienceLabel || '',
+        wq: cp.whatsappIncludedQuota ?? 1000,
+        st: cp.stages.map((st) => ({
+          sl: st.stageLabel,
+          tl: st.title,
+          dl: st.durationLabel,
+          tp: st.tablePrice,
+          dv: st.deliverables,
+        })),
+        mp: cp.monthlyPhases.map((mp) => ({
+          sn: mp.serviceName,
+          inc: mp.includes,
+          sm: mp.startMonthLabel,
+          ma: mp.monthlyAmount,
+        })),
+      };
+      if (JSON.stringify(cp.multilagosResponsibilities) !== JSON.stringify(SPEC_PERSONALIZADO_PRESET.multilagosResponsibilities)) {
+        compact.cPr.mr = cp.multilagosResponsibilities;
+      }
+      if (JSON.stringify(cp.clientResponsibilities) !== JSON.stringify(SPEC_PERSONALIZADO_PRESET.clientResponsibilities)) {
+        compact.cPr.cr = cp.clientResponsibilities;
+      }
+      if (JSON.stringify(cp.premisesAndNotes) !== JSON.stringify(SPEC_PERSONALIZADO_PRESET.premisesAndNotes)) {
+        compact.cPr.pn = cp.premisesAndNotes;
+      }
     }
 
     if (proposal.selectedServices && proposal.selectedServices.length > 0) {
@@ -700,24 +885,86 @@ export function decodeProposalFromUrlParam(param: string): Partial<CommercialPro
     const rawCompany = data.cn || '';
     const cleanCompany = rawCompany === 'Minha Empresa Ltda' ? '' : rawCompany;
 
+    const decodedCustomProject: CustomProjectConfig | undefined =
+      data.cPr && typeof data.cPr === 'object'
+        ? {
+            templateId: data.cPr.t === 'custom-phased' ? 'custom-phased' : 'spec-clube-control',
+            projectTitle: data.cPr.pt || SPEC_PERSONALIZADO_PRESET.projectTitle,
+            projectSubtitle: data.cPr.ps || SPEC_PERSONALIZADO_PRESET.projectSubtitle,
+            targetAudienceLabel: data.cPr.ta || SPEC_PERSONALIZADO_PRESET.targetAudienceLabel,
+            whatsappIncludedQuota:
+              typeof data.cPr.wq === 'number'
+                ? data.cPr.wq
+                : SPEC_PERSONALIZADO_PRESET.whatsappIncludedQuota,
+            stages: Array.isArray(data.cPr.st)
+              ? data.cPr.st.map((st: any) => ({
+                  stageLabel: st.sl || 'Etapa',
+                  title: st.tl || '',
+                  durationLabel: st.dl || '',
+                  tablePrice: typeof st.tp === 'number' ? st.tp : 0,
+                  deliverables: Array.isArray(st.dv) ? st.dv : [],
+                }))
+              : SPEC_PERSONALIZADO_PRESET.stages,
+            monthlyPhases: Array.isArray(data.cPr.mp)
+              ? data.cPr.mp.map((mp: any) => ({
+                  serviceName: mp.sn || '',
+                  includes: mp.inc || '',
+                  startMonthLabel: mp.sm || 'Mês 2',
+                  monthlyAmount: typeof mp.ma === 'number' ? mp.ma : 0,
+                }))
+              : SPEC_PERSONALIZADO_PRESET.monthlyPhases,
+            multilagosResponsibilities: Array.isArray(data.cPr.mr)
+              ? data.cPr.mr
+              : SPEC_PERSONALIZADO_PRESET.multilagosResponsibilities,
+            clientResponsibilities: Array.isArray(data.cPr.cr)
+              ? data.cPr.cr
+              : SPEC_PERSONALIZADO_PRESET.clientResponsibilities,
+            premisesAndNotes: Array.isArray(data.cPr.pn)
+              ? data.cPr.pn
+              : SPEC_PERSONALIZADO_PRESET.premisesAndNotes,
+          }
+        : undefined;
+
+    const decodedTrack: ServiceTrack = data.tr || 'esteira-asaas';
+    const decodedPlanId: PlanId = data.pId || 'pro';
+    const isValidCustomProject =
+      Boolean(decodedCustomProject) &&
+      decodedTrack === 'esteira-asaas' &&
+      decodedPlanId === 'personalizado';
+
+    const rawSetupPrice = typeof data.sP === 'number' ? data.sP : (data.sT || 0);
+    const rawSetupDiscVal = typeof data.sDV === 'number' ? data.sDV : 0;
+    const rawSetupDiscReason = data.sDR || '';
+    const rawDownPayment = typeof data.sDP === 'number' ? data.sDP : 0;
+    const rawInstTotal = typeof data.sIT === 'number' ? data.sIT : (data.sT || 0);
+    const rawInstCount = typeof data.sIC === 'number' ? data.sIC : 3;
+
+    const hasLeakedCustomFin =
+      !isValidCustomProject &&
+      (Boolean(rawSetupDiscReason.includes('Projeto 2 Etapas')) ||
+        (!!data.sD && rawSetupDiscVal > rawSetupPrice) ||
+        (rawDownPayment > 0 && rawInstCount === 6 && rawInstTotal === 1500));
+
     return {
       id: data.id,
       contractMasterId: data.mId,
-      serviceTrack: data.tr || 'esteira-asaas',
-      planId: data.pId || 'pro',
+      serviceTrack: decodedTrack,
+      planId: decodedPlanId,
       reguaPortfolioType: data.rPT === 'client' ? 'client' : 'multilagos',
       notes: typeof data.nt === 'string' ? data.nt : undefined,
       customFeatures: Array.isArray(data.cf) ? data.cf : undefined,
+      customProject: isValidCustomProject ? decodedCustomProject : undefined,
       financials: {
-        setupPrice: typeof data.sP === 'number' ? data.sP : (data.sT || 0),
-        setupDiscountApplied: !!data.sD,
-        setupDiscountValue: typeof data.sDV === 'number' ? data.sDV : 0,
-        setupDiscountReason: data.sDR || '',
-        setupTotal: typeof data.sT === 'number' ? data.sT : 0,
-        setupPaymentMode: data.sPM === 'installments' ? 'installments' : 'cash',
-        setupCashPrice: typeof data.sCP === 'number' ? data.sCP : (data.sT || 0),
-        setupInstallmentTotal: typeof data.sIT === 'number' ? data.sIT : (data.sT || 0),
-        setupInstallmentsCount: typeof data.sIC === 'number' ? data.sIC : 3,
+        setupPrice: rawSetupPrice,
+        setupDiscountApplied: hasLeakedCustomFin ? false : !!data.sD,
+        setupDiscountValue: hasLeakedCustomFin ? 0 : rawSetupDiscVal,
+        setupDiscountReason: hasLeakedCustomFin ? '' : rawSetupDiscReason,
+        setupTotal: hasLeakedCustomFin ? rawSetupPrice : (typeof data.sT === 'number' ? data.sT : 0),
+        setupPaymentMode: hasLeakedCustomFin ? 'cash' : (data.sPM === 'installments' ? 'installments' : 'cash'),
+        setupCashPrice: hasLeakedCustomFin ? rawSetupPrice : (typeof data.sCP === 'number' ? data.sCP : (data.sT || 0)),
+        setupDownPayment: hasLeakedCustomFin ? 0 : rawDownPayment,
+        setupInstallmentTotal: hasLeakedCustomFin ? rawSetupPrice : rawInstTotal,
+        setupInstallmentsCount: hasLeakedCustomFin ? 3 : rawInstCount,
         allowClientChooseSetupMode: data.sAC !== false,
         monthlyPrice: typeof data.mP === 'number' ? data.mP : (data.mT || 0),
         monthlyDiscountApplied: !!data.mD,

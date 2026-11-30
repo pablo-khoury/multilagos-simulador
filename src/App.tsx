@@ -23,7 +23,8 @@ import {
   ProposalFinancials,
   ClientPricingTier,
   ReguaPortfolioType,
-  ContractServiceItem
+  ContractServiceItem,
+  CustomProjectConfig
 } from './types';
 
 import { 
@@ -70,6 +71,7 @@ function buildBaseProposal(
     setupTotal: basePlan.baseSetupPrice,
     setupPaymentMode: 'cash',
     setupCashPrice: basePlan.baseSetupPrice,
+    setupDownPayment: 0,
     setupInstallmentTotal: basePlan.baseSetupPrice,
     setupInstallmentsCount: 3,
     allowClientChooseSetupMode: true,
@@ -240,9 +242,42 @@ export default function App() {
         if (savedProp) {
           const parsed = JSON.parse(savedProp) as CommercialProposal;
           if (parsed && parsed.id && parsed.financials && !parsed.signature?.signed) {
+            const isValidCustomProj =
+              Boolean(parsed.customProject) &&
+              parsed.serviceTrack === 'esteira-asaas' &&
+              parsed.planId === 'personalizado';
+
+            const parsedFin = { ...base.financials, ...parsed.financials };
+            const hasStaleCustomLeak =
+              !isValidCustomProj &&
+              (Boolean(parsedFin.setupDiscountReason?.includes('Projeto 2 Etapas')) ||
+                (parsedFin.setupDiscountApplied && parsedFin.setupDiscountValue > parsedFin.setupPrice) ||
+                ((parsedFin.setupDownPayment || 0) > 0 && parsedFin.setupInstallmentsCount === 6 && parsedFin.setupInstallmentTotal === 1500));
+
+            const healedFinancials: ProposalFinancials = hasStaleCustomLeak
+              ? {
+                  ...parsedFin,
+                  setupDiscountApplied: false,
+                  setupDiscountValue: 0,
+                  setupDiscountReason: '',
+                  setupPaymentMode: 'cash',
+                  setupCashPrice: parsedFin.setupPrice,
+                  setupDownPayment: 0,
+                  setupInstallmentTotal: parsedFin.setupPrice,
+                  setupInstallmentsCount: 3,
+                  setupTotal: parsedFin.setupPrice,
+                }
+              : parsedFin;
+
+            const cleanedServices = !isValidCustomProj && Array.isArray(parsed.selectedServices)
+              ? parsed.selectedServices.filter((s) => !s.id.startsWith('serv-spec-'))
+              : parsed.selectedServices;
+
             return {
               ...base,
               ...parsed,
+              customProject: isValidCustomProj ? parsed.customProject : undefined,
+              selectedServices: cleanedServices,
               clientInfo: {
                 ...base.clientInfo,
                 ...(parsed.clientInfo || {}),
@@ -251,10 +286,7 @@ export default function App() {
                     ? ''
                     : parsed.clientInfo?.cityState || '',
               },
-              financials: {
-                ...base.financials,
-                ...parsed.financials,
-              },
+              financials: healedFinancials,
             };
           }
         }
@@ -417,6 +449,7 @@ export default function App() {
       setupTotal: setupVal,
       setupPaymentMode: 'cash',
       setupCashPrice: setupVal,
+      setupDownPayment: 0,
       setupInstallmentTotal: setupVal,
       setupInstallmentsCount: 3,
       allowClientChooseSetupMode: true,
@@ -441,6 +474,7 @@ export default function App() {
       ...prev,
       serviceTrack: track,
       planId,
+      customProject: undefined,
       selectedServices: [serviceItem],
       customFeatures: serviceItem.features,
       financials: newFinancials,
@@ -471,6 +505,7 @@ export default function App() {
     setActiveProposal((prev) => ({
       ...prev,
       serviceTrack: track,
+      customProject: track === 'esteira-regua-n8n' ? undefined : prev.customProject,
     }));
   };
 
@@ -479,6 +514,7 @@ export default function App() {
     setActiveProposal((prev) => ({
       ...prev,
       planId,
+      customProject: planId !== 'personalizado' ? undefined : prev.customProject,
     }));
   };
 
@@ -500,6 +536,13 @@ export default function App() {
     setActiveProposal((prev) => ({
       ...prev,
       selectedServices: services,
+    }));
+  };
+
+  const handleUpdateCustomProject = (customProject?: CustomProjectConfig) => {
+    setActiveProposal((prev) => ({
+      ...prev,
+      customProject,
     }));
   };
 
@@ -572,6 +615,7 @@ export default function App() {
               onUpdateCustomFeatures={handleUpdateCustomFeatures}
               onUpdateDiagnostic={handleUpdateDiagnostic}
               onUpdateSelectedServices={handleUpdateSelectedServices}
+              onUpdateCustomProject={handleUpdateCustomProject}
               onProceedToClientAcceptance={() => {
                 setCurrentTab('cliente_aceite');
                 window.scrollTo({ top: 0, behavior: 'smooth' });

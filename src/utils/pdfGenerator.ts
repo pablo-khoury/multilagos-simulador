@@ -55,6 +55,22 @@ export async function generateElementPdfBlob(
 
     for (let i = 0; i < pageElements.length; i++) {
       const pageEl = pageElements[i];
+      const imgs = Array.from(pageEl.querySelectorAll('img'));
+      if (imgs.length > 0) {
+        await Promise.all(
+          imgs.map((img) => {
+            if (img.complete && typeof img.decode === 'function') {
+              return img.decode().catch(() => undefined);
+            }
+            if (img.complete) return Promise.resolve();
+            return new Promise<void>((resolve) => {
+              img.addEventListener('load', () => resolve(), { once: true });
+              img.addEventListener('error', () => resolve(), { once: true });
+            });
+          })
+        );
+      }
+
       let imgData = '';
 
       try {
@@ -64,7 +80,7 @@ export async function generateElementPdfBlob(
           backgroundColor: '#ffffff',
           width: 794,
           height: 1123,
-          cacheBust: true,
+          cacheBust: false,
         });
       } catch (err) {
         console.warn(`[PDF Export] toJpeg falhou na página ${i + 1}, tentando html2canvas fallback:`, err);

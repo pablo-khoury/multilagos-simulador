@@ -147,6 +147,7 @@ export interface ProposalFinancials {
 
   setupPaymentMode?: SetupPaymentMode;
   setupCashPrice?: number;
+  setupDownPayment?: number;
   setupInstallmentTotal?: number;
   setupInstallmentsCount?: number;
   allowClientChooseSetupMode?: boolean;
@@ -175,6 +176,34 @@ export interface ContractServiceItem {
   features?: string[];
 }
 
+export interface CustomProjectStage {
+  stageLabel: string;
+  title: string;
+  durationLabel: string;
+  tablePrice: number;
+  deliverables: string[];
+}
+
+export interface CustomProjectMonthlyPhase {
+  serviceName: string;
+  includes: string;
+  startMonthLabel: string;
+  monthlyAmount: number;
+}
+
+export interface CustomProjectConfig {
+  templateId: 'spec-clube-control' | 'custom-phased';
+  projectTitle: string;
+  projectSubtitle: string;
+  targetAudienceLabel?: string;
+  stages: CustomProjectStage[];
+  monthlyPhases: CustomProjectMonthlyPhase[];
+  multilagosResponsibilities: string[];
+  clientResponsibilities: string[];
+  premisesAndNotes: string[];
+  whatsappIncludedQuota?: number;
+}
+
 export interface CommercialProposal {
   id: string; // ex: PROP-2026-104
   contractMasterId: string; // ex: MSA-2026-104
@@ -189,6 +218,7 @@ export interface CommercialProposal {
   planId: PlanId;
   reguaPortfolioType?: ReguaPortfolioType;
   selectedServices?: ContractServiceItem[];
+  customProject?: CustomProjectConfig;
   contractDurationText?: string; // ex: 'Tempo Indeterminado (sem vencimento preestabelecido)'
   
   clientInfo: ClientInfo;
