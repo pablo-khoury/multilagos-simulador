@@ -24,7 +24,9 @@ import {
   getSetupBillingDetails,
   getReguaPlanPrices,
   getReguaFeaturesForPortfolio,
-  buildCustomDisbursementSchedule
+  buildCustomDisbursementSchedule,
+  getFormattedCurrentDate,
+  getValidityDate
 } from '../utils/calculator';
 import {
   MULTILAGOS_INFO,
@@ -87,6 +89,7 @@ interface ProposalSimulatorProps {
   onUpdateSelectedServices?: (services: ContractServiceItem[]) => void;
   onUpdateReguaPortfolio?: (portfolio: ReguaPortfolioType) => void;
   onUpdateCustomProject?: (config?: CustomProjectConfig) => void;
+  onUpdateDates?: (createdAt: string, validUntil: string) => void;
 }
 
 function deriveSelectionFromProposal(
@@ -157,6 +160,7 @@ export const ProposalSimulator: React.FC<ProposalSimulatorProps> = ({
   onUpdateSelectedServices,
   onUpdateReguaPortfolio,
   onUpdateCustomProject,
+  onUpdateDates,
 }) => {
   const [copiedLink, setCopiedLink] = useState(false);
   const [downloadingPdf, setDownloadingPdf] = useState(false);
@@ -1056,6 +1060,61 @@ export const ProposalSimulator: React.FC<ProposalSimulatorProps> = ({
             <span className="text-xs font-mono text-slate-400 bg-slate-800/80 px-3 py-1.5 rounded-lg border border-slate-700">
               Proposta: <strong className="text-white">{activeProposal.id}</strong>
             </span>
+            {onUpdateDates && (
+              <div className="flex flex-wrap items-center gap-2 bg-slate-800/80 px-2.5 py-1 rounded-lg border border-slate-700 text-xs">
+                <label className="flex items-center gap-1.5 text-slate-400">
+                  <Calendar className="w-3.5 h-3.5 text-[#D40B3A]" />
+                  <span>Emissão:</span>
+                  <input
+                    type="date"
+                    value={(() => {
+                      const parts = (activeProposal.createdAt || '').split('/');
+                      return parts.length === 3 ? `${parts[2]}-${parts[1]}-${parts[0]}` : '';
+                    })()}
+                    onChange={(e) => {
+                      const iso = e.target.value;
+                      if (!iso) return;
+                      const [y, m, d] = iso.split('-');
+                      const nextCreated = `${d}/${m}/${y}`;
+                      const dt = new Date(Number(y), Number(m) - 1, Number(d));
+                      dt.setDate(dt.getDate() + 15);
+                      const nextValid = new Intl.DateTimeFormat('pt-BR', {
+                        day: '2-digit',
+                        month: '2-digit',
+                        year: 'numeric',
+                      }).format(dt);
+                      onUpdateDates(nextCreated, nextValid);
+                    }}
+                    className="bg-[#111F24] border border-slate-600 rounded px-1.5 py-0.5 text-white font-mono text-[11px] focus:outline-none focus:ring-1 focus:ring-[#D40B3A]"
+                  />
+                </label>
+                <label className="flex items-center gap-1.5 text-slate-400">
+                  <span>Validade:</span>
+                  <input
+                    type="date"
+                    value={(() => {
+                      const parts = (activeProposal.validUntil || '').split('/');
+                      return parts.length === 3 ? `${parts[2]}-${parts[1]}-${parts[0]}` : '';
+                    })()}
+                    onChange={(e) => {
+                      const iso = e.target.value;
+                      if (!iso) return;
+                      const [y, m, d] = iso.split('-');
+                      onUpdateDates(activeProposal.createdAt, `${d}/${m}/${y}`);
+                    }}
+                    className="bg-[#111F24] border border-slate-600 rounded px-1.5 py-0.5 text-white font-mono text-[11px] focus:outline-none focus:ring-1 focus:ring-[#D40B3A]"
+                  />
+                </label>
+                <button
+                  type="button"
+                  onClick={() => onUpdateDates(getFormattedCurrentDate(), getValidityDate(15))}
+                  className="px-2 py-0.5 rounded bg-slate-700 hover:bg-slate-600 text-[10px] font-bold text-emerald-300 transition-colors cursor-pointer"
+                  title="Atualizar emissão para a data de hoje (+15 dias de validade)"
+                >
+                  Hoje
+                </button>
+              </div>
+            )}
             {onCreateNewProposal && (
               <button
                 type="button"

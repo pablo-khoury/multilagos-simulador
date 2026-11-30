@@ -119,7 +119,7 @@ export const AsaasProposalDoc: React.FC<AsaasProposalDocProps> = ({
               <div className="grid grid-cols-12 py-1 px-2 bg-white">
                 <span className="col-span-4 font-bold text-slate-800">Contrato Mestre Vinculado:</span>
                 <span className="col-span-8 text-slate-800 font-mono">
-                  Nº {proposal.contractMasterId || 'MSA-2026-001'} · Versão 2.0 (Oficial Atualizado) · Assinado em {isSigned && signatureData.signedAt ? signatureData.signedAt.split(' ')[0] : proposal.createdAt}
+                  Nº {proposal.contractMasterId || 'MSA-2026-001'} · Versão 2.0 (Oficial Atualizado) · Assinado em {isSigned && signatureData.signedAt ? signatureData.signedAt.split(',')[0].split(' ')[0] : proposal.createdAt}
                 </span>
               </div>
               <div className="grid grid-cols-12 py-1 px-2 bg-slate-50">

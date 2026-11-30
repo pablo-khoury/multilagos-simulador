@@ -224,6 +224,9 @@ export default function App() {
         ...dec,
         id: dec.id || initialUrlState.proposalId || base.id,
         contractMasterId: dec.contractMasterId || base.contractMasterId,
+        createdAt: dec.createdAt || base.createdAt,
+        validUntil: dec.validUntil || base.validUntil,
+        startDate: dec.createdAt || base.startDate,
         clientInfo: {
           ...base.clientInfo,
           ...(dec.clientInfo || {}),
@@ -273,9 +276,15 @@ export default function App() {
               ? parsed.selectedServices.filter((s) => !s.id.startsWith('serv-spec-'))
               : parsed.selectedServices;
 
+            const todayDate = getFormattedCurrentDate();
+            const validityDate = getValidityDate(15);
+
             return {
               ...base,
               ...parsed,
+              createdAt: todayDate,
+              validUntil: validityDate,
+              startDate: todayDate,
               customProject: isValidCustomProj ? parsed.customProject : undefined,
               selectedServices: cleanedServices,
               clientInfo: {
@@ -313,6 +322,9 @@ export default function App() {
         setActiveProposal((prev) => ({
           ...prev,
           ...dec,
+          createdAt: dec.createdAt || prev.createdAt,
+          validUntil: dec.validUntil || prev.validUntil,
+          startDate: dec.createdAt || prev.startDate,
           clientInfo: {
             ...prev.clientInfo,
             ...(dec.clientInfo || {}),
@@ -470,8 +482,14 @@ export default function App() {
     const cleanCompany =
       companyName && companyName !== 'Minha Empresa Ltda' ? companyName : '';
 
+    const todayDate = getFormattedCurrentDate();
+    const validityDate = getValidityDate(15);
+
     setActiveProposal((prev) => ({
       ...prev,
+      createdAt: todayDate,
+      validUntil: validityDate,
+      startDate: todayDate,
       serviceTrack: track,
       planId,
       customProject: undefined,
@@ -546,6 +564,15 @@ export default function App() {
     }));
   };
 
+  const handleUpdateDates = (createdAt: string, validUntil: string) => {
+    setActiveProposal((prev) => ({
+      ...prev,
+      createdAt,
+      validUntil,
+      startDate: createdAt,
+    }));
+  };
+
   // Admin save handlers
   const handleSavePlans = (updated: Plan[]) => {
     setPlans(updated);
@@ -616,6 +643,7 @@ export default function App() {
               onUpdateDiagnostic={handleUpdateDiagnostic}
               onUpdateSelectedServices={handleUpdateSelectedServices}
               onUpdateCustomProject={handleUpdateCustomProject}
+              onUpdateDates={handleUpdateDates}
               onProceedToClientAcceptance={() => {
                 setCurrentTab('cliente_aceite');
                 window.scrollTo({ top: 0, behavior: 'smooth' });

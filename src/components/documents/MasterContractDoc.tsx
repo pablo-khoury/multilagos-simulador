@@ -66,7 +66,7 @@ export const MasterContractDoc: React.FC<MasterContractDocProps> = ({
             <div className="grid grid-cols-3 bg-slate-50 text-slate-900 font-mono text-center py-1 px-2 text-xs font-semibold border-t border-slate-300">
               <div>{proposal.contractMasterId || 'MSA-2026-001'}</div>
               <div>2.0 (Oficial Atualizado)</div>
-              <div>{isSigned && signatureData.signedAt ? signatureData.signedAt.split(' ')[0] : proposal.createdAt}</div>
+              <div>{isSigned && signatureData.signedAt ? signatureData.signedAt.split(',')[0].split(' ')[0] : proposal.createdAt}</div>
             </div>
           </div>
 
@@ -271,7 +271,7 @@ export const MasterContractDoc: React.FC<MasterContractDocProps> = ({
           </div>
 
           <div className="text-[10px] text-slate-800 leading-relaxed bg-slate-50 p-2 rounded border border-slate-200">
-            E, por estarem plenamente ajustadas e acordadas, as Partes celebram este Contrato Mestre de forma eletrônica para que produza todos os seus efeitos de direito. Local e data de expedição: Belo Horizonte/MG, {isSigned && signatureData.signedAt ? signatureData.signedAt.split(' ')[0] : proposal.createdAt}.
+            E, por estarem plenamente ajustadas e acordadas, as Partes celebram este Contrato Mestre de forma eletrônica para que produza todos os seus efeitos de direito. Local e data de expedição: Belo Horizonte/MG, {isSigned && signatureData.signedAt ? signatureData.signedAt.split(',')[0].split(' ')[0] : proposal.createdAt}.
           </div>
 
           {/* Assinaturas */}
